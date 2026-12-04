@@ -15,7 +15,7 @@ import subprocess
 from src.prototype.pilot_release_evidence_gate import inspect_evidence_index
 from src.prototype.supervisor_content import SupervisorBank
 from src.prototype.supervisor_operational_intake import OperationalIntake
-from src.prototype.supervisor_content_approval import verify_signed_content_approval
+from src.prototype.supervisor_live_content_review import verify_live_content_approval, read_signed, require_bundle_binding, SCHEMA
 from src.prototype.supervisor_synthetic_store import SupervisorSyntheticStore
 from src.prototype.supervisor_release_documents import verify_current
 from src.prototype.supervisor_vps_web import make_supervisor_vps_app
@@ -24,7 +24,7 @@ ROOT=Path(__file__).resolve().parents[1]
 BANK=ROOT/"data"/"supervisor_20261111"
 
 
-def _release_verified(commit: str) -> bool:
+def _release_verified(commit: str, *, document_version: Path | None = None) -> bool:
     index=os.environ.get("SUPERVISOR_RELEASE_EVIDENCE")
     public_key=os.environ.get("SUPERVISOR_INSTITUTION_PUBLIC_KEY")
     signature=os.environ.get("SUPERVISOR_INSTITUTION_SIGNATURE")
@@ -56,13 +56,25 @@ def _release_verified(commit: str) -> bool:
     content_signature=os.environ.get("SUPERVISOR_CONTENT_SIGNATURE")
     if not content_manifest or not content_signature:
         raise RuntimeError("separately signed PI content approval required")
-    approval=verify_signed_content_approval(
+    approval=verify_live_content_approval(
         ROOT,Path(content_manifest),Path(content_signature),
         Path(public_key),commit,
+        registry_root=Path(os.environ["SUPERVISOR_DOC_BUNDLE_ROOT"]),
+        document_version=document_version,
     )
     if not approval["content_approved"]:
         raise RuntimeError("content review is not approved")
     return True
+
+
+def require_current_pi_bundle(bundle, commit):
+    data=read_signed(Path(os.environ["SUPERVISOR_CONTENT_APPROVAL"]),
+                     Path(os.environ["SUPERVISOR_CONTENT_SIGNATURE"]),
+                     Path(os.environ["SUPERVISOR_INSTITUTION_PUBLIC_KEY"]))
+    if (data.get("schema")!=SCHEMA or data.get("decision")!="approved"
+            or data.get("candidate_commit")!=commit):
+        raise RuntimeError("PI content approval revision changed")
+    return require_bundle_binding(data,bundle,commit)
 
 
 def make_wsgi_app():
@@ -111,6 +123,8 @@ def make_wsgi_app():
             public_key=os.environ["SUPERVISOR_INSTITUTION_PUBLIC_KEY"],
         ) if mode=="live" else None
     )
+    if document_bundle is not None:
+        require_current_pi_bundle(document_bundle,commit)
     from src.prototype.supervisor_live_scope import load_after_verification
     scope=load_after_verification(os.environ["SUPERVISOR_RELEASE_EVIDENCE"],root) if mode=="live" else None
     store=SupervisorSyntheticStore(root,bank=SupervisorBank(BANK),operational=True,

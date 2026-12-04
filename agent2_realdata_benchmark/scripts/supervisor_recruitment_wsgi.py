@@ -13,7 +13,7 @@ import os
 from pathlib import Path
 import subprocess
 
-from scripts.supervisor_vps_wsgi import _release_verified
+from scripts.supervisor_vps_wsgi import _release_verified, require_current_pi_bundle
 from src.prototype.supervisor_recruitment import RecruitmentLedger
 from src.prototype.supervisor_recruitment_web import make_recruitment_app
 from src.prototype.supervisor_recruitment_dispatch import InvitationDispatcher
@@ -70,6 +70,7 @@ def make_wsgi_app():
             release_commit=commit,
             public_key=os.environ["SUPERVISOR_INSTITUTION_PUBLIC_KEY"],
         )
+        require_current_pi_bundle(bundle,commit)
         # Institutionally signed manifest binds all bilingual privacy PDF
         # hashes, so no single unapproved notice can be substituted.
         privacy_notices={
