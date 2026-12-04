@@ -6,11 +6,13 @@ ARMS = ('A','B','C')
 BLOCK_SIZES = (3,6,9)
 POLICY = 'balanced-variable-3-6-9-v1'
 
-def allocate(db, ordinal, at):
+def allocate(db, ordinal, at, *, limit=250):
     if not db.in_transaction or type(ordinal) is not int or ordinal < 0:
         raise ValueError('allocation requires enrollment transaction and valid ordinal')
-    if ordinal >= 250:
-        raise ValueError('maximum lifetime enrollment of 250 reached')
+    if limit is not None and (type(limit) is not int or limit<1):
+        raise ValueError('invalid authorized enrollment limit')
+    if limit is not None and ordinal >= limit:
+        raise ValueError(f'maximum lifetime enrollment of {limit} reached')
     stamp = datetime.fromisoformat(at)
     if stamp.utcoffset() is None:
         raise ValueError('timezone required')

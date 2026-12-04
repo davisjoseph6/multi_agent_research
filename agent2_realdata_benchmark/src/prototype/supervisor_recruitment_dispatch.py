@@ -108,7 +108,7 @@ class InvitationDispatcher:
                 "\n\nPlease review the participant information and provide consent before beginning."
             )
             if self.intake.store.live_block_randomization:
-                subject,body=notice('invitation',session=1,percent=0,link=link,host=self.hostname)
+                subject,body=notice('invitation',session=1,percent=0,link=link,host=self.hostname,email=email)
             try:
                 # A mailbox choice is authorized by a separately signed
                 # sender policy, never by the caller's researcher role.

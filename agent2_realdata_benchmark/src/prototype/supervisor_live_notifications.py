@@ -11,13 +11,13 @@ import stat
 
 PREFIX = 'AIvancity recherche quiz : '
 FR = ('Merci de votre inscription et de votre participation à notre recherche pour améliorer les pratiques pédagogiques à aivancity. '
-      'Les séances sont volontairement espacées. Les AI points sont réservés aux étudiants éligibles qui terminent toutes les séances, indépendamment de leurs résultats. '
-      'Vous pouvez arrêter sans sanction ni effet sur vos notes. Vos coordonnées et résultats sont confidentiels ; les données de recherche sont pseudonymisées et accessibles uniquement aux personnes habilitées. '
-      'Merci de ne pas utiliser d’IA générative afin de ne pas fausser les résultats. Prenez le temps de lire les questions : aucune limite de réponse chronométrée, mais respectez le calendrier. Amusez-vous et gardez votre lien privé.')
+      'Les séances sont volontairement espacées de quelques jours. '
+      'Vous pouvez arrêter sans sanction. Vos résultats et votre participation sont sans incidence sur vos notes. Vos coordonnées et résultats sont confidentiels ; les données de recherche sont pseudonymisées et accessibles uniquement aux personnes habilitées. '
+      'Merci de ne pas utiliser d’IA générative afin de ne pas fausser les résultats. Prenez le temps de lire les questions : aucune limite de réponse chronométrée, mais respectez le calendrier. Amusez-vous et ne partagez jamais votre lien personnel.')
 EN = ('Thank you for enrolling and participating in our research to improve educational practices at aivancity. '
-      'Sessions are deliberately spaced apart. Eligible students earn AI points only by completing all sessions, regardless of scores. '
-      'You may stop without penalty or effect on your grades. Contact details and scores are confidential; research data are pseudonymized and restricted to authorized personnel. '
-      'Please do not use generative AI, as it could bias the results. Take your time reading each question: there is no timed response limit, but follow the study schedule. Enjoy the experiment and keep your link private.')
+      'Sessions are deliberately spaced several days apart. '
+      'You may stop without penalty. Your participation and scores do not affect academic grades. Contact details and scores are confidential; research data are pseudonymized and restricted to authorized personnel. '
+      'Please do not use generative AI, as it could bias the results. Take your time reading each question: there is no timed response limit, but follow the study schedule. Enjoy the experiment and never share your private link.')
 
 
 def progress(db, ref):
@@ -39,11 +39,18 @@ def validate_link(link, host):
     return sha256(token.encode('ascii')).hexdigest()
 
 
-def notice(kind, *, session, percent, link, host, scheduled=None):
+def notice(kind, *, session, percent, link, host, scheduled=None, email=None):
     validate_link(link,host)
     if type(session) is not int or session not in (1,2,3) or type(percent) not in (int,float) or not 0<=percent<=100:
         raise ValueError('invalid session/progress')
+    from .supervisor_live_scope import internal, REWARD_FR, REWARD_EN, DPO
     fr,en=FR,EN
+    if email is not None and internal(email):
+        fr+=' '+REWARD_FR
+        en+=' '+REWARD_EN
+    fr+=' Pour vos droits : '+DPO+'.'
+    en+=' For your rights: '+DPO+'.'
+
     if kind=='invitation':
         if percent!=0 or session!=1: raise ValueError('invitation must be unclaimed')
         subject='Invitation / Invitation'
@@ -110,7 +117,7 @@ def registered_message(store,ledger,*,ref,email,host,kind,session,scheduled=None
             if row['step']!='WAITING_NEXT_SESSION' or row['session_no']!=session-1 or not plan or plan['status']!='scheduled' or datetime.fromisoformat(plan['scheduled_for'])!=scheduled:raise ValueError('visit reminder no longer due')
         pc=progress(db,ref);digest=row['token_hash']
     link=private_link(ledger,email=email,host=host,digest=digest)
-    return notice(kind,session=session,percent=pc,link=link,host=host,scheduled=scheduled)
+    return notice(kind,session=session,percent=pc,link=link,host=host,scheduled=scheduled,email=email)
 
 
 def ensure_schema(db):
@@ -159,7 +166,7 @@ def reconcile_completion(store, ledger, *, host, at, send):
                 if datetime.fromisoformat(ended)>at or (scheduled and scheduled<=at):continue # stale notice
                 email=row['email'];digest=row['token_hash'];pc=progress(db,ref)
             link=private_link(ledger,email=email,host=host,digest=digest)
-            subject,body=notice(kind,session=session+1 if kind=='completion' else 3,percent=pc,link=link,host=host,scheduled=scheduled)
+            subject,body=notice(kind,session=session+1 if kind=='completion' else 3,percent=pc,link=link,host=host,scheduled=scheduled,email=email)
             with store._tx() as db:
                 if db.execute('SELECT closed_at FROM collection_status WHERE one=1').fetchone()[0] is not None:continue
                 row2,s2,k2,scheduled2,ended2=_eligible(db,ref)

@@ -382,6 +382,8 @@ def make_recruitment_app(
     def questionnaire(kind):
         if not public_intake_enabled or kind not in ("school","external"):
             return "",404
+        if kind=="external" and ledger.live_scope is not None and not ledger.live_scope.external:
+            return "",404
         return send_file(STATIC/"supervisor_recruitment_interest.html")
 
     @app.get("/interest/privacy/<language>")

@@ -47,7 +47,7 @@ class SupervisorSyntheticStore:
     def __init__(self, folder: str | Path, *, bank: SupervisorBank,
                  operational: bool = False,
                  qa_early_preview_emails: frozenset[str] = frozenset(),
-                 live_block_randomization: bool = False):
+                 live_block_randomization: bool = False, live_scope=None):
         # Default is the original, strictly fictional, reference-harness
         # behavior. The separately gated VPS service may opt into a
         # real-contact-capable storage schema; no API is enabled by this flag.
@@ -67,6 +67,12 @@ class SupervisorSyntheticStore:
         if type(live_block_randomization) is not bool or (live_block_randomization and (not operational or qa_early_preview_emails)):
             raise SyntheticStudyError("LIVE block randomization requires a separate operational environment")
         self.live_block_randomization = live_block_randomization
+        if live_scope is not None:
+            from .supervisor_live_scope import Scope
+            if not isinstance(live_scope,Scope) or not live_block_randomization:
+                raise SyntheticStudyError("verified scope requires LIVE randomization")
+            live_scope.bind_root(folder)
+        self.live_scope = live_scope
         self.folder = Path(folder)
         if not self.folder.is_dir() or self.folder.is_symlink():
             raise SyntheticStudyError("existing nonsymlink private directory required")
@@ -508,6 +514,9 @@ class SupervisorSyntheticStore:
         ) or len(contact_email) > 254:
             raise SyntheticStudyError("invalid contact email")
         if self.operational:
+            if self.live_scope is not None:
+                try:self.live_scope.category(contact_email)
+                except ValueError as exc:raise SyntheticStudyError(str(exc)) from exc
             if contact_email.lower().endswith(".test"):
                 raise SyntheticStudyError("operational intake cannot use test email")
             if (not isinstance(invitation_token,str) or len(invitation_token)<40
@@ -562,7 +571,7 @@ class SupervisorSyntheticStore:
             if self.live_block_randomization:
                 from .supervisor_live_allocation import allocate
                 try:
-                    group = allocate(db, ordinal, now)
+                    group = allocate(db, ordinal, now, limit=self.live_scope.enrollment_limit if self.live_scope is not None else 250)
                 except ValueError as exc:
                     raise SyntheticStudyError(str(exc)) from exc
             else:

@@ -76,7 +76,9 @@ def make_wsgi_app():
             language:bundle.file(f"recruitment_privacy_{language}")
             for language in ("en","fr")
         }
-    ledger=RecruitmentLedger(root)
+    from src.prototype.supervisor_live_scope import load_after_verification
+    scope=load_after_verification(os.environ["SUPERVISOR_RELEASE_EVIDENCE"],root) if mode=="live" else None
+    ledger=RecruitmentLedger(root,live_scope=scope)
     dispatcher=None
     mailer=None
     store=None
@@ -108,7 +110,7 @@ def make_wsgi_app():
         if not study_host or "demo" in study_host:
             raise RuntimeError("real participant study must use canonical non-demo domain")
         store=SupervisorSyntheticStore(
-            root,bank=SupervisorBank(BANK),operational=True,live_block_randomization=True)
+            root,bank=SupervisorBank(BANK),operational=True,live_block_randomization=True,live_scope=scope)
         programs=tuple(v.strip() for v in os.environ.get(
             "SUPERVISOR_PROGRAMS",""
         ).split("|") if v.strip())

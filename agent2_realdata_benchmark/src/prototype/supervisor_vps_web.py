@@ -510,6 +510,9 @@ def make_supervisor_vps_app(intake: OperationalIntake, *,
         if progress["phase"]!="DONE":
             raise SyntheticStudyError("all sessions must be finished first")
         rewarded=intake.reward_eligible(token,at=now())
+        if release_mode=="live" and store.live_block_randomization:
+            from .supervisor_live_scope import debrief as latest_debrief
+            return jsonify(text=latest_debrief(progress["study_language"],rewarded))
         if progress["study_language"]=="fr":
             if rewarded:
                 text=("Merci d'avoir participé à cette étude. Trois parcours ont "
