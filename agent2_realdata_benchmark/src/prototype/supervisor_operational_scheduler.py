@@ -15,7 +15,7 @@ from .supervisor_synthetic_store import SupervisorSyntheticStore, SyntheticStudy
 
 
 def reconcile(store: SupervisorSyntheticStore, *, at: datetime,
-              grace_hours: int, send=None) -> dict:
+              grace_hours: int, send=None, live_route=None, live_ledger=None, live_host=None) -> dict:
     if not isinstance(store,SupervisorSyntheticStore) or not store.operational:
         raise TypeError("operational study database required")
     if type(grace_hours) is not int or not 0 <= grace_hours <= 72:
@@ -108,7 +108,16 @@ def reconcile(store: SupervisorSyntheticStore, *, at: datetime,
         # A real mail server may have accepted a message immediately before
         # a crash. This at-least-once outbox cannot prove inbox delivery.
         try:
-            send(row["email"],"Adaptive learning study session reminder",message)
+            if live_route is not None:
+                from .supervisor_live_notifications import registered_message
+                subject,message=registered_message(store,live_ledger,ref=ref,
+                    email=row["email"],host=live_host,kind='visit',
+                    session=row['session_no'],scheduled=scheduled)
+                key='study-visit:'+sha256(f"{ref}:{row['session_no']}:{row['scheduled_for']}".encode()).hexdigest()
+                # The signed route journal blocks a duplicate even after a crash.
+                live_route.send(to=row['email'],subject=subject,body=message,delivery_key=key)
+            else:
+                send(row["email"],"Adaptive learning study session reminder",message)
         except Exception:
             with store._tx() as db:
                 db.execute(

@@ -23,6 +23,7 @@ from src.prototype.supervisor_content import SupervisorBank
 from src.prototype.supervisor_mail_providers import (
     build_mail_router, EncryptedRefreshVault, MailDeliveryJournal,
 )
+from src.prototype.supervisor_live_mail_scope import require_institutional_graph
 from scripts.supervisor_vps_wsgi import BANK
 from src.prototype.supervisor_release_documents import verify_current
 
@@ -102,11 +103,12 @@ def make_wsgi_app():
             institution_key=os.environ["SUPERVISOR_INSTITUTION_PUBLIC_KEY"],
             release_commit=commit,vault=vault,journal=journal,
         )
+        require_institutional_graph(mailer)
         study_host=os.environ.get("SUPERVISOR_VPS_HOST","")
         if not study_host or "demo" in study_host:
             raise RuntimeError("real participant study must use canonical non-demo domain")
         store=SupervisorSyntheticStore(
-            root,bank=SupervisorBank(BANK),operational=True)
+            root,bank=SupervisorBank(BANK),operational=True,live_block_randomization=True)
         programs=tuple(v.strip() for v in os.environ.get(
             "SUPERVISOR_PROGRAMS",""
         ).split("|") if v.strip())

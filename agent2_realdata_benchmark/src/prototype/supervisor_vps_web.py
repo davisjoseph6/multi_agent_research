@@ -442,6 +442,13 @@ def make_supervisor_vps_app(intake: OperationalIntake, *,
                 "WHERE s.learner_id=? GROUP BY s.session_no ORDER BY s.session_no",
                 (ref,),
             ).fetchall()
+            if release_mode=="live" and getattr(store,"live_block_randomization",False):
+                from .supervisor_live_notifications import receipt_state, progress
+                receipts={r['session_no']:receipt_state(db,ref,r['session_no']) for r in rows}
+                completion_percent=progress(db,ref)
+            else:
+                receipts=None
+                completion_percent=None
         summaries=[]
         for row in rows:
             if row["status"]!="completed" or not row["ended_at"]:
@@ -458,6 +465,10 @@ def make_supervisor_vps_app(intake: OperationalIntake, *,
                 elapsed_seconds=round(max(0,elapsed),1),
                 elapsed_includes_breaks=True,
             ))
+        if receipts is not None:
+            for summary in summaries:
+                summary['completion_mail_state']=receipts[summary['session']]
+            return jsonify(sessions=summaries, arm_disclosed=False,completion_percent=completion_percent)
         return jsonify(sessions=summaries, arm_disclosed=False)
 
     @app.post("/study/api/next-session")

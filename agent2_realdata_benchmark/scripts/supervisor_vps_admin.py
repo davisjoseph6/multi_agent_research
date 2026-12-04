@@ -36,7 +36,8 @@ def load():
     if mode=="live":
         if not _release_verified(os.environ["SUPERVISOR_VPS_COMMIT"]):
             raise ValueError("institutional release is not approved")
-    store=SupervisorSyntheticStore(root,bank=SupervisorBank(BANK),operational=True)
+    store=SupervisorSyntheticStore(root,bank=SupervisorBank(BANK),operational=True,
+        live_block_randomization=(mode=="live"))
     return OperationalIntake(store,programs=programs),mode
 
 

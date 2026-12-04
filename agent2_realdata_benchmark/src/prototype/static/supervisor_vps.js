@@ -551,6 +551,11 @@
    const results=await api("session-summary");
    if(!results.sessions?.length){node.hidden=true;return}
    node.hidden=false;
+   if(results.completion_percent!==undefined){
+     const total=document.createElement("p");
+     total.textContent=(lang==="fr"?"Progression globale : ":"Overall completion: ")+results.completion_percent+"%";
+     node.append(total);
+   }
    for(const row of results.sessions){
      const section=document.createElement("section");
      const h=document.createElement("h3");h.textContent=t("sessionSummary",row.session);
@@ -561,7 +566,15 @@
      answered.textContent=t("timeAnswer",row.question_answer_seconds);
      const elapsed=document.createElement("p");
      elapsed.textContent=t("timeElapsed",row.elapsed_seconds);
-     section.append(h,score,answered,elapsed);node.append(section);
+     section.append(h,score,answered,elapsed);
+     if(row.completion_mail_state!==undefined){
+       const mail=document.createElement("p");
+       mail.textContent=row.completion_mail_state==="accepted"?
+         (lang==="fr"?"Merci d’avoir terminé cette séance. Un e-mail vous a été envoyé : vérifiez votre boîte de réception et vos courriers indésirables.":"Thank you for completing this session. An email has been sent; please check your inbox and spam folder."):
+         (lang==="fr"?"Merci d’avoir terminé cette séance. Votre progression est enregistrée. La confirmation par e-mail est en attente ou indisponible.":"Thank you for completing this session. Your progress is saved. Email confirmation is pending or unavailable.");
+       section.append(mail);
+     }
+     node.append(section);
    }
  }
  async function refresh(){

@@ -21,6 +21,7 @@ from zipfile import ZipFile, ZIP_DEFLATED
 
 from .supervisor_recruitment_metrics import mastery_series, inter_answer_times
 from .supervisor_trace_engine import CONCEPT_IDS
+from .supervisor_recovery_metrics import recovery_metrics
 
 
 _EVENT_COLUMNS = (
@@ -190,6 +191,7 @@ def build_student_research_archive(db: sqlite3.Connection, *, learner_id: str) -
     timings = inter_answer_times(db,learner_id=learner_id)
     # A nonempty archive must not contain actual school or Gmail addresses,
     # direct identifiers, access tokens, raw written reflections or cookies.
+    recovery_episodes, recovery_sessions = recovery_metrics(events, learner_id, arm)
     metadata = {
         "schema": "IJCAI_2027_PSEUDONYMIZED_STUDENT_EXPORT_V1",
         "learner_id": learner_id,
@@ -211,6 +213,9 @@ def build_student_research_archive(db: sqlite3.Connection, *, learner_id: str) -
             if initial_mastery else None
         ),
         "session_count_planned": 3,
+        "recovery_episodes": recovery_episodes,
+        "recovery_by_session": recovery_sessions,
+        "recovery_timing_definition": "Sum of recorded intervention response latencies; observed elapsed duration from first answered intervention display to last answered intervention, includes intervening pauses and excludes unsubmitted items.",
         "session_sequence": {
             "1":["PRETEST","QUIZ","SURVEY"],
             "2":["QUIZ","SURVEY"],

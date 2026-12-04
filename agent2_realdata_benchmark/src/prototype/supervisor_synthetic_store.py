@@ -46,7 +46,8 @@ class SupervisorSyntheticStore:
 
     def __init__(self, folder: str | Path, *, bank: SupervisorBank,
                  operational: bool = False,
-                 qa_early_preview_emails: frozenset[str] = frozenset()):
+                 qa_early_preview_emails: frozenset[str] = frozenset(),
+                 live_block_randomization: bool = False):
         # Default is the original, strictly fictional, reference-harness
         # behavior. The separately gated VPS service may opt into a
         # real-contact-capable storage schema; no API is enabled by this flag.
@@ -63,6 +64,9 @@ class SupervisorSyntheticStore:
         # loopback-only private self-acceptance harness.
         self._qa_early_preview_emails = qa_early_preview_emails
         self.operational = operational
+        if type(live_block_randomization) is not bool or (live_block_randomization and (not operational or qa_early_preview_emails)):
+            raise SyntheticStudyError("LIVE block randomization requires a separate operational environment")
+        self.live_block_randomization = live_block_randomization
         self.folder = Path(folder)
         if not self.folder.is_dir() or self.folder.is_symlink():
             raise SyntheticStudyError("existing nonsymlink private directory required")
@@ -342,6 +346,10 @@ class SupervisorSyntheticStore:
                         }),
                     ),
                 )
+        if self.live_block_randomization:
+            from .supervisor_live_notifications import ensure_schema
+            with self._tx() as db:
+                ensure_schema(db)
         for path in (self.research, self.contacts):
             path.chmod(0o600)
 
@@ -551,7 +559,17 @@ class SupervisorSyntheticStore:
                        + db.execute("SELECT COUNT(*) FROM deletion_log").fetchone()[0])
             prefix = "STUDY_P" if self.operational else "SYN_SUPERVISOR_P"
             ref = f"{prefix}{ordinal + 1:03d}"
-            group = GROUPS[ordinal % 3]
+            if self.live_block_randomization:
+                from .supervisor_live_allocation import allocate
+                try:
+                    group = allocate(db, ordinal, now)
+                except ValueError as exc:
+                    raise SyntheticStudyError(str(exc)) from exc
+            else:
+                # Refuse to silently return to rotation once this DB has used blocks.
+                if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='live_randomization_policy'").fetchone():
+                    raise SyntheticStudyError("randomization policy cannot be disabled after enrollment")
+                group = GROUPS[ordinal % 3]
             db.execute(
                 """INSERT INTO participants(
                    learner_id,grp,registered_at,consent_version,consent_at,

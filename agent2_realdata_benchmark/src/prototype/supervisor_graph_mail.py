@@ -15,6 +15,7 @@ from urllib.request import Request, urlopen
 from urllib.error import HTTPError, URLError
 
 from .supervisor_recruitment import RecruitmentError, canonical_email
+from .graph_delivery_helpers import TokenCache, send_with_throttle
 
 _TENANT = re.compile(r"[0-9a-fA-F-]{36}\Z")
 _CLIENT = re.compile(r"[0-9a-fA-F-]{36}\Z")
@@ -46,6 +47,7 @@ class GraphMailSender:
         self._secret=client_secret
         self.sender_email=canonical_email(sender_email)
         self._transport=transport or self._request
+        self._token_cache=TokenCache()
 
     @staticmethod
     def _request(url: str, *, data: bytes, headers: dict, timeout: int) -> tuple[int,bytes]:
@@ -62,14 +64,9 @@ class GraphMailSender:
             "scope":"https://graph.microsoft.com/.default",
         }).encode("ascii")
         try:
-            status,raw=self._transport(url,data=payload,
-                         headers={"Content-Type":"application/x-www-form-urlencoded"},
-                         timeout=20)
-            token=json.loads(raw.decode("utf-8")).get("access_token")
-            if status!=200 or type(token) is not str or not token.strip():
-                raise GraphMailError("Microsoft OAuth token request was rejected")
-            return token
-        except (HTTPError,URLError,TimeoutError,ValueError) as err:
+            return self._token_cache.get(lambda: self._transport(url,data=payload,
+                headers={"Content-Type":"application/x-www-form-urlencoded"},timeout=20))
+        except (HTTPError,URLError,TimeoutError,ValueError):
             raise GraphMailError("Microsoft OAuth token request failed") from None
 
     def send(self, *, to: str, subject: str, body: str) -> None:
@@ -88,13 +85,8 @@ class GraphMailSender:
             "toRecipients":[{"emailAddress":{"address":recipient}}],
         },"saveToSentItems":True},separators=(",",":")).encode()
         try:
-            status,_=self._transport(route,data=payload,timeout=25,
-                headers={"Content-Type":"application/json",
-                         "Authorization":"Bearer "+token})
-        except (HTTPError,URLError,TimeoutError):
-            # Unknown outcome: do not retry automatically. Graph may have
-            # accepted the request before the connection failed.
-            raise GraphMailError("Graph delivery outcome unknown; inspect Sent Items") from None
-        if status!=202:
-            raise GraphMailError("Graph did not accept the mail request")
+            send_with_throttle(lambda: self._transport(route,data=payload,timeout=25,
+                headers={"Content-Type":"application/json","Authorization":"Bearer "+token}))
+        except (HTTPError,URLError,TimeoutError,ValueError):
+            raise GraphMailError("Graph delivery not confirmed; inspect Sent Items") from None
         # 202 means accepted for processing, NOT delivered to inbox.

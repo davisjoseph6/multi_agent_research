@@ -18,8 +18,10 @@ from src.prototype.supervisor_operational_scheduler import reconcile
 from src.prototype.supervisor_mail_providers import (
     build_mail_router, EncryptedRefreshVault, MailDeliveryJournal,
 )
+from src.prototype.supervisor_live_mail_scope import require_institutional_graph
 from src.prototype.supervisor_recruitment import RecruitmentLedger
 from src.prototype.supervisor_inactivity_worker import reconcile_inactivity
+from src.prototype.supervisor_live_notifications import reconcile_completion
 
 
 def send_notice(to: str, subject: str, body: str):
@@ -88,9 +90,16 @@ def main():
             release_commit=os.environ["SUPERVISOR_VPS_COMMIT"],
             vault=vault,journal=journal,
         )
+        require_institutional_graph(router)
         callback=router.send
+        live_route=router.routes[router.default]
     else:
         callback=None
+        live_route=None
+    ledger=RecruitmentLedger(intake.store.folder)
+    completion=dict(skipped="no send or targeted check")
+    if live_route is not None and not args.manual_ref:
+        completion=reconcile_completion(intake.store,ledger,host=os.environ["SUPERVISOR_VPS_HOST"],at=when,send=live_route.send)
     if args.manual_ref:
         sessions=dict(skipped="manual targeted check")
     else:
@@ -99,14 +108,14 @@ def main():
             send=(lambda to,subject,body:
                   callback(to=to,subject=subject,body=body))
                   if callback else None,
+            live_route=live_route,live_ledger=ledger,live_host=os.environ.get("SUPERVISOR_VPS_HOST"),
         )
-    ledger=RecruitmentLedger(intake.store.folder)
     inactivity=reconcile_inactivity(
         intake.store,ledger,at=when,send=callback,
         live_verified=True,manual_ref=args.manual_ref,
     )
     print(json.dumps(dict(scheduled_visits=sessions,
-                          incomplete_sessions=inactivity),
+                          incomplete_sessions=inactivity,session_completion=completion),
                      indent=2,sort_keys=True))
 
 
