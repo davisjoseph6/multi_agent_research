@@ -110,7 +110,8 @@ def make_wsgi_app():
         )
         require_institutional_graph(mailer)
         from src.prototype.supervisor_acceptance_safety import restrict_acceptance_router
-        restrict_acceptance_router(mailer,scope,root)
+        from src.prototype.supervisor_acceptance_authorization import acceptance_guard
+        restrict_acceptance_router(mailer,scope,root,guard=acceptance_guard(scope,root,os.environ,commit))
         study_host=os.environ.get("SUPERVISOR_VPS_HOST","")
         if not study_host or "demo" in study_host:
             raise RuntimeError("real participant study must use canonical non-demo domain")
@@ -131,7 +132,7 @@ def make_wsgi_app():
     control_only=os.environ.get("SUPERVISOR_RECRUITMENT_CONTROL_ONLY","0")=="1"
     if control_only and mode!="live":
         raise RuntimeError("private control mode is reserved for signed LIVE releases")
-    return make_recruitment_app(
+    app=make_recruitment_app(
         ledger,
         hostname="localhost" if control_only else host,
         proxy_mode=mode=="live" and not control_only,
@@ -146,3 +147,5 @@ def make_wsgi_app():
             if mode=="live" and not control_only else None
         ),
     )
+    from src.prototype.supervisor_acceptance_authorization import install_request_guard
+    return install_request_guard(app,scope,root,os.environ,commit)

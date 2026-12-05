@@ -34,20 +34,25 @@ def _release_verified(commit: str, *, document_version: Path | None = None) -> b
         p=Path(candidate)
         if not p.is_file() or p.is_symlink():
             raise RuntimeError("only existing non-symlink private approval files allowed")
-    report=inspect_evidence_index(index)
-    if (report["gates_complete"]!=14 or report["issues"]
-            or report["candidate_commit"]!=commit):
-        raise RuntimeError("14 signed release categories must match deployed commit")
-    # This authenticates the exact bytes of the indexed manifest, assuming
-    # the institutional public key was verified out-of-band. A signature is
-    # NOT a substitute for independent review of the underlying documents.
-    verified=subprocess.run(
-        ["openssl","dgst","-sha256","-verify",public_key,
-         "-signature",signature,index],
-        capture_output=True,text=True,timeout=10,check=False,
-    )
-    if verified.returncode:
-        raise RuntimeError("institutional release signature verification failed")
+    from src.prototype.supervisor_acceptance_authorization import is_acceptance_root, verify_acceptance_grant
+    acceptance_root=Path(os.environ.get("SUPERVISOR_VPS_ROOT", ""))
+    if is_acceptance_root(acceptance_root):
+        verify_acceptance_grant(acceptance_root, os.environ, commit)
+    else:
+        report=inspect_evidence_index(index)
+        if (report["gates_complete"]!=14 or report["issues"]
+                or report["candidate_commit"]!=commit):
+            raise RuntimeError("14 signed release categories must match deployed commit")
+        # This authenticates the exact bytes of the indexed manifest, assuming
+        # the institutional public key was verified out-of-band. A signature is
+        # NOT a substitute for independent review of the underlying documents.
+        verified=subprocess.run(
+            ["openssl","dgst","-sha256","-verify",public_key,
+             "-signature",signature,index],
+            capture_output=True,text=True,timeout=10,check=False,
+        )
+        if verified.returncode:
+            raise RuntimeError("institutional release signature verification failed")
     # A source file may still carry its historical DRAFT label. Never simply
     # flip a code flag: require a distinct institutional signature attesting
     # to the exact deployed recovery text, both language banks and BOTH
@@ -140,4 +145,5 @@ def make_wsgi_app():
         intake,hostname=host,proxy_mode=True,release_mode=mode,
         release_authorized=release_ok,
     )
-    return app
+    from src.prototype.supervisor_acceptance_authorization import install_request_guard
+    return install_request_guard(app,scope,root,os.environ,commit)

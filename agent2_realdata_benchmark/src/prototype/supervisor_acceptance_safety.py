@@ -43,7 +43,8 @@ def validate_acceptance_environment(scope, root, env):
 
 class AcceptanceRoute:
     """Guard before reservation or provider invocation, preserving delivery keys."""
-    def __init__(self, route, scope):
+    def __init__(self, route, scope, guard=None):
+        self._guard = guard
         self._route = route
         self._scope = scope
         self.provider = route.provider
@@ -57,11 +58,13 @@ class AcceptanceRoute:
                 raise ValueError('not school scope')
         except (ValueError, TypeError):
             raise ValueError('recipient outside supervisor acceptance scope') from None
+        if self._guard is not None:
+            self._guard()
         return self._route.send(to=to.casefold(), subject=subject, body=body,
                                 delivery_key=delivery_key)
 
 
-def restrict_acceptance_router(router, scope, root):
+def restrict_acceptance_router(router, scope, root, *, guard=None):
     if scope is None or not scope.acceptance_only:
         return router
     root = _absolute(root)
@@ -74,5 +77,5 @@ def restrict_acceptance_router(router, scope, root):
     if route.journal is None or _absolute(route.journal.path) != root/'mail_audit.sqlite3':
         raise ValueError('acceptance mail journal must be isolated')
     # MailRouter.for_actor retains its independently verified actor restrictions.
-    router.routes = {router.default: AcceptanceRoute(route, scope)}
+    router.routes = {router.default: AcceptanceRoute(route, scope, guard)}
     return router
