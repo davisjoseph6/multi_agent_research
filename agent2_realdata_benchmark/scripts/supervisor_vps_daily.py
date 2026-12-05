@@ -18,8 +18,10 @@ from src.prototype.supervisor_operational_scheduler import reconcile
 from src.prototype.supervisor_mail_providers import (
     build_mail_router, EncryptedRefreshVault, MailDeliveryJournal,
 )
+from src.prototype.supervisor_live_mail_scope import require_institutional_graph
 from src.prototype.supervisor_recruitment import RecruitmentLedger
 from src.prototype.supervisor_inactivity_worker import reconcile_inactivity
+from src.prototype.supervisor_live_notifications import reconcile_completion
 
 
 def send_notice(to: str, subject: str, body: str):
@@ -52,6 +54,13 @@ def main():
     parser.add_argument("--manual-ref",help="verified LIVE only: manually encourage one student after four days")
     args=parser.parse_args()
     intake,mode=load()
+    guard=None
+    scope=intake.store.live_scope
+    if scope is not None and scope.acceptance_only:
+        from src.prototype.supervisor_acceptance_authorization import verify_acceptance_grant
+        grant,guard=verify_acceptance_grant(intake.store.folder,os.environ,os.environ["SUPERVISOR_VPS_COMMIT"])
+        if args.grace_hours!=grant['grace_hours']:
+            parser.error("acceptance worker grace period must match signed grant")
     if args.send and mode!="live":
         parser.error("network mail disabled in staging")
     if args.at and mode=="live":
@@ -88,9 +97,18 @@ def main():
             release_commit=os.environ["SUPERVISOR_VPS_COMMIT"],
             vault=vault,journal=journal,
         )
+        require_institutional_graph(router)
+        from src.prototype.supervisor_acceptance_safety import restrict_acceptance_router
+        restrict_acceptance_router(router,intake.store.live_scope,intake.store.folder,guard=guard)
         callback=router.send
+        live_route=router.routes[router.default]
     else:
         callback=None
+        live_route=None
+    ledger=RecruitmentLedger(intake.store.folder,live_scope=intake.store.live_scope)
+    completion=dict(skipped="no send or targeted check")
+    if live_route is not None and not args.manual_ref:
+        completion=reconcile_completion(intake.store,ledger,host=os.environ["SUPERVISOR_VPS_HOST"],at=when,send=live_route.send)
     if args.manual_ref:
         sessions=dict(skipped="manual targeted check")
     else:
@@ -99,14 +117,14 @@ def main():
             send=(lambda to,subject,body:
                   callback(to=to,subject=subject,body=body))
                   if callback else None,
+            live_route=live_route,live_ledger=ledger,live_host=os.environ.get("SUPERVISOR_VPS_HOST"),
         )
-    ledger=RecruitmentLedger(intake.store.folder)
     inactivity=reconcile_inactivity(
         intake.store,ledger,at=when,send=callback,
         live_verified=True,manual_ref=args.manual_ref,
     )
     print(json.dumps(dict(scheduled_visits=sessions,
-                          incomplete_sessions=inactivity),
+                          incomplete_sessions=inactivity,session_completion=completion),
                      indent=2,sort_keys=True))
 
 

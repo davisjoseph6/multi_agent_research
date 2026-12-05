@@ -13,7 +13,7 @@ import os
 from pathlib import Path
 import subprocess
 
-from scripts.supervisor_vps_wsgi import _release_verified
+from scripts.supervisor_vps_wsgi import _release_verified, require_current_pi_bundle
 from src.prototype.supervisor_recruitment import RecruitmentLedger
 from src.prototype.supervisor_recruitment_web import make_recruitment_app
 from src.prototype.supervisor_recruitment_dispatch import InvitationDispatcher
@@ -23,6 +23,7 @@ from src.prototype.supervisor_content import SupervisorBank
 from src.prototype.supervisor_mail_providers import (
     build_mail_router, EncryptedRefreshVault, MailDeliveryJournal,
 )
+from src.prototype.supervisor_live_mail_scope import require_institutional_graph
 from scripts.supervisor_vps_wsgi import BANK
 from src.prototype.supervisor_release_documents import verify_current
 
@@ -69,13 +70,18 @@ def make_wsgi_app():
             release_commit=commit,
             public_key=os.environ["SUPERVISOR_INSTITUTION_PUBLIC_KEY"],
         )
+        require_current_pi_bundle(bundle,commit)
         # Institutionally signed manifest binds all bilingual privacy PDF
         # hashes, so no single unapproved notice can be substituted.
         privacy_notices={
             language:bundle.file(f"recruitment_privacy_{language}")
             for language in ("en","fr")
         }
-    ledger=RecruitmentLedger(root)
+    from src.prototype.supervisor_live_scope import load_after_verification
+    scope=load_after_verification(os.environ["SUPERVISOR_RELEASE_EVIDENCE"],root) if mode=="live" else None
+    from src.prototype.supervisor_acceptance_safety import validate_acceptance_environment
+    validate_acceptance_environment(scope,root,os.environ)
+    ledger=RecruitmentLedger(root,live_scope=scope)
     dispatcher=None
     mailer=None
     store=None
@@ -102,11 +108,15 @@ def make_wsgi_app():
             institution_key=os.environ["SUPERVISOR_INSTITUTION_PUBLIC_KEY"],
             release_commit=commit,vault=vault,journal=journal,
         )
+        require_institutional_graph(mailer)
+        from src.prototype.supervisor_acceptance_safety import restrict_acceptance_router
+        from src.prototype.supervisor_acceptance_authorization import acceptance_guard
+        restrict_acceptance_router(mailer,scope,root,guard=acceptance_guard(scope,root,os.environ,commit))
         study_host=os.environ.get("SUPERVISOR_VPS_HOST","")
         if not study_host or "demo" in study_host:
             raise RuntimeError("real participant study must use canonical non-demo domain")
         store=SupervisorSyntheticStore(
-            root,bank=SupervisorBank(BANK),operational=True)
+            root,bank=SupervisorBank(BANK),operational=True,live_block_randomization=True,live_scope=scope)
         programs=tuple(v.strip() for v in os.environ.get(
             "SUPERVISOR_PROGRAMS",""
         ).split("|") if v.strip())
@@ -122,7 +132,7 @@ def make_wsgi_app():
     control_only=os.environ.get("SUPERVISOR_RECRUITMENT_CONTROL_ONLY","0")=="1"
     if control_only and mode!="live":
         raise RuntimeError("private control mode is reserved for signed LIVE releases")
-    return make_recruitment_app(
+    app=make_recruitment_app(
         ledger,
         hostname="localhost" if control_only else host,
         proxy_mode=mode=="live" and not control_only,
@@ -137,3 +147,5 @@ def make_wsgi_app():
             if mode=="live" and not control_only else None
         ),
     )
+    from src.prototype.supervisor_acceptance_authorization import install_request_guard
+    return install_request_guard(app,scope,root,os.environ,commit)

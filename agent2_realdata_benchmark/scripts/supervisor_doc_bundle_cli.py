@@ -19,7 +19,7 @@ from src.prototype.supervisor_release_documents import (
 WORK_ROOT=Path(__file__).resolve().parents[2]
 
 
-def _verify_live_environment(release_commit):
+def _verify_live_environment(release_commit, document_version):
     if os.environ.get("SUPERVISOR_VPS_MODE") != "live":
         raise DocumentReleaseError("real release activation is forbidden outside LIVE")
     if os.environ.get("SUPERVISOR_VPS_COMMIT") != release_commit:
@@ -31,7 +31,7 @@ def _verify_live_environment(release_commit):
     if actual!=release_commit or dirty:
         raise DocumentReleaseError("source checkout is not exact and clean")
     from scripts.supervisor_vps_wsgi import _release_verified
-    return _release_verified(release_commit)
+    return _release_verified(release_commit,document_version=document_version)
 
 
 def main():
@@ -75,7 +75,7 @@ def main():
             bundle=activate(
                 registry_root=args.registry,version=args.activate_version,
                 release_commit=args.commit,public_key=args.institution_public_key,
-                institutional_release_check=_verify_live_environment,
+                institutional_release_check=lambda commit: _verify_live_environment(commit,args.activate_version),
             )
         result=dict(bundle_id=bundle.bundle_id,
                     manifest_sha256=bundle.manifest_sha256,

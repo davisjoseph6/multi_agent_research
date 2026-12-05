@@ -131,6 +131,12 @@ def reconcile_inactivity(
         subject=("Rappel : reprise de votre étude d’apprentissage" if
                  job["language"]=="fr" else "Reminder: resume your learning study")
         try:
+            if getattr(store,'live_block_randomization',False):
+                import os
+                from .supervisor_live_notifications import registered_message
+                subject,body=registered_message(store,ledger,ref=job['ref'],
+                    email=job['email'],host=os.environ['SUPERVISOR_VPS_HOST'],
+                    kind='idle',session=job['session'])
             send(to=job["email"],subject=subject,body=body)
         except Exception:
             with store._tx() as db:

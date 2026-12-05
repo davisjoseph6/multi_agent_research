@@ -288,7 +288,7 @@
    }else throw Error("Unsupported information sheet format");
    const field=$("consent-required");field.replaceChildren();
    const legend=document.createElement("legend");
-   legend.textContent=t("required");field.append(legend);
+   legend.textContent=result.required.length===6?t("required"):(lang==="fr"?`${result.required.length} déclarations obligatoires`:`${result.required.length} required declarations`);field.append(legend);
    for(const text of result.required){
      const label=document.createElement("label"),check=document.createElement("input");
      check.type="checkbox";check.className="required";
@@ -551,6 +551,11 @@
    const results=await api("session-summary");
    if(!results.sessions?.length){node.hidden=true;return}
    node.hidden=false;
+   if(results.completion_percent!==undefined){
+     const total=document.createElement("p");
+     total.textContent=(lang==="fr"?"Progression globale : ":"Overall completion: ")+results.completion_percent+"%";
+     node.append(total);
+   }
    for(const row of results.sessions){
      const section=document.createElement("section");
      const h=document.createElement("h3");h.textContent=t("sessionSummary",row.session);
@@ -561,7 +566,42 @@
      answered.textContent=t("timeAnswer",row.question_answer_seconds);
      const elapsed=document.createElement("p");
      elapsed.textContent=t("timeElapsed",row.elapsed_seconds);
-     section.append(h,score,answered,elapsed);node.append(section);
+     section.append(h,score,answered,elapsed);
+     if(row.completion_mail_state!==undefined){
+       const mail=document.createElement("p");
+       mail.setAttribute("role","status");
+       mail.setAttribute("aria-live","polite");
+       const updateMail=state=>{
+         mail.textContent=state==="accepted"?
+           (lang==="fr"?"Merci d’avoir terminé cette séance. Un e-mail vous a été envoyé : vérifiez votre boîte de réception et vos courriers indésirables.":"Thank you for completing this session. An email has been sent; please check your inbox and spam folder."):
+           (lang==="fr"?"Merci d’avoir terminé cette séance. Votre progression est enregistrée. La confirmation par e-mail est en attente ou indisponible.":"Thank you for completing this session. Your progress is saved. Email confirmation is pending or unavailable.");
+       };
+       updateMail(row.completion_mail_state);
+       section.append(mail);
+       // LIVE receipts only: never send mail or submit a quiz answer here.
+       if(row.completion_mail_state!=="accepted" && row===results.sessions[results.sessions.length-1]){
+         const check=document.createElement("button");check.type="button";
+         check.textContent=lang==="fr"?"Vérifier l’état de l’e-mail":"Check email status";
+         check.addEventListener("click",async()=>{
+           if(check.disabled || busy || !registered)return;
+           check.disabled=true;
+           try{
+             const latest=await api("session-summary");
+             if(!check.isConnected || node.closest("[hidden]"))return;
+             const match=latest.sessions?.find(s=>s.session===row.session);
+             if(!match || match.completion_mail_state===undefined)throw Error("No receipt");
+             updateMail(match.completion_mail_state);
+             if(match.completion_mail_state==="accepted")check.hidden=true;
+           }catch(_){
+             if(check.isConnected && !node.closest("[hidden]"))mail.textContent=lang==="fr"?
+               "Impossible de vérifier l’état de l’e-mail. Votre progression reste enregistrée.":
+               "Unable to check email status. Your progress remains saved.";
+           }finally{check.disabled=false;}
+         });
+         section.append(check);
+       }
+     }
+     node.append(section);
    }
  }
  async function refresh(){

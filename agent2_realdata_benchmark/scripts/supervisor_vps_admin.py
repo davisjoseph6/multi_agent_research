@@ -13,6 +13,7 @@ import os
 from pathlib import Path
 import secrets
 import stat
+import subprocess
 from urllib.parse import parse_qs, urlsplit
 
 from scripts.supervisor_vps_wsgi import BANK, _release_verified
@@ -34,9 +35,20 @@ def load():
     if not programs:
         raise ValueError("one approved academic program required")
     if mode=="live":
+        from scripts.supervisor_vps_wsgi import ROOT
+        commit=os.environ["SUPERVISOR_VPS_COMMIT"]
+        actual=subprocess.check_output(["git","rev-parse","HEAD"],cwd=ROOT.parent,text=True,timeout=10).strip()
+        dirty=subprocess.check_output(["git","status","--porcelain"],cwd=ROOT.parent,text=True,timeout=10).strip()
+        if actual!=commit or dirty:
+            raise ValueError("LIVE administrative checkout must match exact clean release")
         if not _release_verified(os.environ["SUPERVISOR_VPS_COMMIT"]):
             raise ValueError("institutional release is not approved")
-    store=SupervisorSyntheticStore(root,bank=SupervisorBank(BANK),operational=True)
+    from src.prototype.supervisor_live_scope import load_after_verification
+    scope=load_after_verification(os.environ["SUPERVISOR_RELEASE_EVIDENCE"],root) if mode=="live" else None
+    from src.prototype.supervisor_acceptance_safety import validate_acceptance_environment
+    validate_acceptance_environment(scope,root,os.environ)
+    store=SupervisorSyntheticStore(root,bank=SupervisorBank(BANK),operational=True,
+        live_block_randomization=(mode=="live"),live_scope=scope)
     return OperationalIntake(store,programs=programs),mode
 
 
@@ -130,15 +142,15 @@ def main():
                         help="exact intended email address for --send-existing")
     parser.add_argument("--send",action="store_true",
                         help="RETIRED (rejected): outbound mail uses signed provider router only")
-    parser.add_argument("--validity-days",type=int,default=21,
+    parser.add_argument("--validity-days",type=int,default=None,
                         help="Initial registration window only: 1..30 days. "
                              "Registered participants retain their link.")
     args=parser.parse_args()
     if args.send or args.send_existing:
         parser.error("Direct SMTP delivery is retired; use the signed LIVE researcher dashboard/provider router")
-    if not 1<=args.validity_days<=30:
+    if args.validity_days is not None and not 1<=args.validity_days<=30:
         parser.error("--validity-days must be 1..30")
-    if args.validity_days!=21 and not args.issue:
+    if args.validity_days is not None and not args.issue:
         parser.error("--validity-days is only valid with --issue")
     if args.recipient and not args.send_existing:
         parser.error("--recipient is valid only with --send-existing")

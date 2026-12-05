@@ -15,7 +15,7 @@ import subprocess
 from src.prototype.pilot_release_evidence_gate import inspect_evidence_index
 from src.prototype.supervisor_content import SupervisorBank
 from src.prototype.supervisor_operational_intake import OperationalIntake
-from src.prototype.supervisor_content_approval import verify_signed_content_approval
+from src.prototype.supervisor_live_content_review import verify_live_content_approval, read_signed, require_bundle_binding, SCHEMA
 from src.prototype.supervisor_synthetic_store import SupervisorSyntheticStore
 from src.prototype.supervisor_release_documents import verify_current
 from src.prototype.supervisor_vps_web import make_supervisor_vps_app
@@ -24,7 +24,7 @@ ROOT=Path(__file__).resolve().parents[1]
 BANK=ROOT/"data"/"supervisor_20261111"
 
 
-def _release_verified(commit: str) -> bool:
+def _release_verified(commit: str, *, document_version: Path | None = None) -> bool:
     index=os.environ.get("SUPERVISOR_RELEASE_EVIDENCE")
     public_key=os.environ.get("SUPERVISOR_INSTITUTION_PUBLIC_KEY")
     signature=os.environ.get("SUPERVISOR_INSTITUTION_SIGNATURE")
@@ -34,20 +34,25 @@ def _release_verified(commit: str) -> bool:
         p=Path(candidate)
         if not p.is_file() or p.is_symlink():
             raise RuntimeError("only existing non-symlink private approval files allowed")
-    report=inspect_evidence_index(index)
-    if (report["gates_complete"]!=14 or report["issues"]
-            or report["candidate_commit"]!=commit):
-        raise RuntimeError("14 signed release categories must match deployed commit")
-    # This authenticates the exact bytes of the indexed manifest, assuming
-    # the institutional public key was verified out-of-band. A signature is
-    # NOT a substitute for independent review of the underlying documents.
-    verified=subprocess.run(
-        ["openssl","dgst","-sha256","-verify",public_key,
-         "-signature",signature,index],
-        capture_output=True,text=True,timeout=10,check=False,
-    )
-    if verified.returncode:
-        raise RuntimeError("institutional release signature verification failed")
+    from src.prototype.supervisor_acceptance_authorization import is_acceptance_root, verify_acceptance_grant
+    acceptance_root=Path(os.environ.get("SUPERVISOR_VPS_ROOT", ""))
+    if is_acceptance_root(acceptance_root):
+        verify_acceptance_grant(acceptance_root, os.environ, commit)
+    else:
+        report=inspect_evidence_index(index)
+        if (report["gates_complete"]!=14 or report["issues"]
+                or report["candidate_commit"]!=commit):
+            raise RuntimeError("14 signed release categories must match deployed commit")
+        # This authenticates the exact bytes of the indexed manifest, assuming
+        # the institutional public key was verified out-of-band. A signature is
+        # NOT a substitute for independent review of the underlying documents.
+        verified=subprocess.run(
+            ["openssl","dgst","-sha256","-verify",public_key,
+             "-signature",signature,index],
+            capture_output=True,text=True,timeout=10,check=False,
+        )
+        if verified.returncode:
+            raise RuntimeError("institutional release signature verification failed")
     # A source file may still carry its historical DRAFT label. Never simply
     # flip a code flag: require a distinct institutional signature attesting
     # to the exact deployed recovery text, both language banks and BOTH
@@ -56,13 +61,25 @@ def _release_verified(commit: str) -> bool:
     content_signature=os.environ.get("SUPERVISOR_CONTENT_SIGNATURE")
     if not content_manifest or not content_signature:
         raise RuntimeError("separately signed PI content approval required")
-    approval=verify_signed_content_approval(
+    approval=verify_live_content_approval(
         ROOT,Path(content_manifest),Path(content_signature),
         Path(public_key),commit,
+        registry_root=Path(os.environ["SUPERVISOR_DOC_BUNDLE_ROOT"]),
+        document_version=document_version,
     )
     if not approval["content_approved"]:
         raise RuntimeError("content review is not approved")
     return True
+
+
+def require_current_pi_bundle(bundle, commit):
+    data=read_signed(Path(os.environ["SUPERVISOR_CONTENT_APPROVAL"]),
+                     Path(os.environ["SUPERVISOR_CONTENT_SIGNATURE"]),
+                     Path(os.environ["SUPERVISOR_INSTITUTION_PUBLIC_KEY"]))
+    if (data.get("schema")!=SCHEMA or data.get("decision")!="approved"
+            or data.get("candidate_commit")!=commit):
+        raise RuntimeError("PI content approval revision changed")
+    return require_bundle_binding(data,bundle,commit)
 
 
 def make_wsgi_app():
@@ -111,7 +128,14 @@ def make_wsgi_app():
             public_key=os.environ["SUPERVISOR_INSTITUTION_PUBLIC_KEY"],
         ) if mode=="live" else None
     )
-    store=SupervisorSyntheticStore(root,bank=SupervisorBank(BANK),operational=True)
+    if document_bundle is not None:
+        require_current_pi_bundle(document_bundle,commit)
+    from src.prototype.supervisor_live_scope import load_after_verification
+    scope=load_after_verification(os.environ["SUPERVISOR_RELEASE_EVIDENCE"],root) if mode=="live" else None
+    from src.prototype.supervisor_acceptance_safety import validate_acceptance_environment
+    validate_acceptance_environment(scope,root,os.environ)
+    store=SupervisorSyntheticStore(root,bank=SupervisorBank(BANK),operational=True,
+        live_block_randomization=(mode=="live"),live_scope=scope)
     intake=OperationalIntake(
         store,programs=programs,
         inactivity_days=7 if mode=="live" else None,
@@ -121,4 +145,5 @@ def make_wsgi_app():
         intake,hostname=host,proxy_mode=True,release_mode=mode,
         release_authorized=release_ok,
     )
-    return app
+    from src.prototype.supervisor_acceptance_authorization import install_request_guard
+    return install_request_guard(app,scope,root,os.environ,commit)

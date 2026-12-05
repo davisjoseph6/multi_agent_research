@@ -41,6 +41,13 @@ class OperationalIntake:
         self.inactivity_days = inactivity_days
         self.document_bundle = document_bundle
 
+    def _required(self,language,email):
+        if self.store.live_block_randomization:
+            from .supervisor_consent_texts import required, NONREWARD_CONSENT_VERSION
+            from .supervisor_live_scope import revised_consent
+            return revised_consent(language,email,required,CONSENT_VERSION,NONREWARD_CONSENT_VERSION)
+        return required_for_recipient(language,email)
+
     def _enforce_idle_expiry(self, db, row, *, at: datetime) -> None:
         """LIVE-only 7-day expiry of an unfinished, active session.
 
@@ -95,11 +102,14 @@ class OperationalIntake:
             raise SyntheticStudyError("invalid invitation credential")
         return sha256(token.encode("ascii")).hexdigest()
 
-    def issue(self, email: str, *, at: datetime, validity_days: int = 21,
+    def issue(self, email: str, *, at: datetime, validity_days: int | None = None,
               allow_example: bool = False) -> str:
         if (type(email) is not str or len(email)>254
                 or not _ALLOWED.fullmatch(email)):
             raise SyntheticStudyError("invalid invitation recipient")
+        if self.store.live_scope is not None:
+            try:self.store.live_scope.category(email)
+            except ValueError as exc:raise SyntheticStudyError(str(exc)) from exc
         if email.lower().endswith(".test"):
             raise SyntheticStudyError("fictional .test contacts refused")
         if allow_example:
@@ -107,6 +117,10 @@ class OperationalIntake:
                 raise SyntheticStudyError("TEST sender requires reserved .example")
         elif email.lower().endswith((".example",".invalid",".localhost")):
             raise SyntheticStudyError("non-deliverable production email")
+        if validity_days is None:
+            validity_days = 30 if self.store.live_block_randomization else 21
+        if self.store.live_block_randomization and validity_days != 30:
+            raise SyntheticStudyError("LIVE invitations require 30 days from issuance")
         if type(validity_days) is not int or not 1 <= validity_days <= 30:
             raise SyntheticStudyError("invitation validity must be 1..30 days")
         token=secrets.token_urlsafe(40)
@@ -320,7 +334,7 @@ class OperationalIntake:
                              at: datetime) -> dict:
         with self.store._tx() as db:
             row=self._record(db,token,at=at)
-            statements, optional, version, eligible = required_for_recipient(
+            statements, optional, version, eligible = self._required(
                 language, row["email"]
             )
             return dict(required=list(statements), optional=optional,
@@ -330,7 +344,7 @@ class OperationalIntake:
     def reward_eligible(self, token: str, *, at: datetime) -> bool:
         with self.store._tx() as db:
             row=self._record(db,token,at=at)
-            return required_for_recipient("en",row["email"])[3]
+            return self._required("en",row["email"])[3]
 
     def consent(self, token: str, *, checks: list[bool], optional: bool,
                 language: str, at: datetime) -> dict:
@@ -342,7 +356,7 @@ class OperationalIntake:
             row=self._record(db,token,at=at)
             if row["state"] != "invited":
                 raise SyntheticStudyError("consent is not the next stage")
-            statements, _, version, eligible = required_for_recipient(
+            statements, _, version, eligible = self._required(
                 language,row["email"]
             )
             if len(checks)!=len(statements):
@@ -415,7 +429,7 @@ class OperationalIntake:
                        optional=bool(row["optional"]),
                        consent_at=datetime.fromisoformat(row["consent_at"]),
                        answers=__import__("json").loads(row["answers_json"]))
-        version=required_for_recipient(saved["language"],saved["email"])[2]
+        version=self._required(saved["language"],saved["email"])[2]
         result=self.store.register(
             contact_email=saved["email"],econ_course=False,
             screening_answers=saved["answers"],

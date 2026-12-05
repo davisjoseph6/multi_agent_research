@@ -16,6 +16,7 @@ from scripts.supervisor_vps_admin import (
     write_private, read_retryable_invitation,
 )
 from .supervisor_operational_intake import OperationalIntake
+from .supervisor_live_notifications import notice
 from .supervisor_recruitment import (
     RecruitmentLedger,RecruitmentError,ADMIN_EMAILS,utc
 )
@@ -76,7 +77,8 @@ class InvitationDispatcher:
                 )
             else:
                 token=self.intake.issue(
-                    email,at=at,allow_example=self.allow_test_examples
+                    email,at=at,allow_example=self.allow_test_examples,
+                    validity_days=30 if self.intake.store.live_block_randomization else 21
                 )
                 newly_generated=token
                 link=f"https://{self.hostname}/study/#invite={token}"
@@ -105,6 +107,8 @@ class InvitationDispatcher:
                 if candidate["language"]=="fr" else
                 "\n\nPlease review the participant information and provide consent before beginning."
             )
+            if self.intake.store.live_block_randomization:
+                subject,body=notice('invitation',session=1,percent=0,link=link,host=self.hostname,email=email)
             try:
                 # A mailbox choice is authorized by a separately signed
                 # sender policy, never by the caller's researcher role.

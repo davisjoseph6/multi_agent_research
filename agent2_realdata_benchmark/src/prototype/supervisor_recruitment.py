@@ -84,7 +84,7 @@ def _password_valid(password: str, stored: str) -> bool:
 class RecruitmentLedger:
     """Restricted PII ledger. Never pass a row to an unauthenticated route."""
 
-    def __init__(self, directory: Path):
+    def __init__(self, directory: Path, *, live_scope=None):
         directory = Path(directory)
         if not directory.is_absolute() or directory.is_symlink():
             raise RecruitmentError("private absolute non-symlink directory required")
@@ -92,6 +92,11 @@ class RecruitmentLedger:
             raise RecruitmentError("provision protected directory before starting")
         if directory.stat().st_mode & 0o077:
             raise RecruitmentError("private directory must have mode 0700")
+        self.live_scope=live_scope
+        if live_scope is not None:
+            from .supervisor_live_scope import Scope
+            if not isinstance(live_scope,Scope):raise RecruitmentError("verified scope required")
+            live_scope.bind_root(directory)
         self.file = directory / "supervisor_recruitment.sqlite3"
         if self.file.is_symlink():
             raise RecruitmentError("symlinked recruitment file refused")
@@ -254,10 +259,15 @@ class RecruitmentLedger:
         address = canonical_email(email)
         if questionnaire not in ("school","external") or language not in ("en","fr"):
             raise RecruitmentError("invalid questionnaire or language")
-        if questionnaire=="school" and not address.endswith(SCHOOL_SUFFIX):
-            raise RecruitmentError("school questionnaire requires institutional email")
-        if questionnaire=="external" and address.endswith(SCHOOL_SUFFIX):
-            raise RecruitmentError("institutional email must use school questionnaire")
+        if self.live_scope is not None:
+            try:category=self.live_scope.category(address)
+            except ValueError as exc:raise RecruitmentError(str(exc)) from exc
+            if questionnaire!=category:raise RecruitmentError("use the appropriate participant questionnaire")
+        else:
+            if questionnaire=="school" and not address.endswith(SCHOOL_SUFFIX):
+                raise RecruitmentError("school questionnaire requires institutional email")
+            if questionnaire=="external" and address.endswith(SCHOOL_SUFFIX):
+                raise RecruitmentError("institutional email must use school questionnaire")
         if privacy_accepted is not True:
             raise RecruitmentError("recruitment privacy information must be accepted")
         if type(privacy_sha256) is not str or (
