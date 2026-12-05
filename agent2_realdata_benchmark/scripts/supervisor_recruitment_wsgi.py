@@ -79,6 +79,8 @@ def make_wsgi_app():
         }
     from src.prototype.supervisor_live_scope import load_after_verification
     scope=load_after_verification(os.environ["SUPERVISOR_RELEASE_EVIDENCE"],root) if mode=="live" else None
+    from src.prototype.supervisor_acceptance_safety import validate_acceptance_environment
+    validate_acceptance_environment(scope,root,os.environ)
     ledger=RecruitmentLedger(root,live_scope=scope)
     dispatcher=None
     mailer=None
@@ -107,6 +109,8 @@ def make_wsgi_app():
             release_commit=commit,vault=vault,journal=journal,
         )
         require_institutional_graph(mailer)
+        from src.prototype.supervisor_acceptance_safety import restrict_acceptance_router
+        restrict_acceptance_router(mailer,scope,root)
         study_host=os.environ.get("SUPERVISOR_VPS_HOST","")
         if not study_host or "demo" in study_host:
             raise RuntimeError("real participant study must use canonical non-demo domain")

@@ -91,12 +91,14 @@ def main():
             vault=vault,journal=journal,
         )
         require_institutional_graph(router)
+        from src.prototype.supervisor_acceptance_safety import restrict_acceptance_router
+        restrict_acceptance_router(router,intake.store.live_scope,intake.store.folder)
         callback=router.send
         live_route=router.routes[router.default]
     else:
         callback=None
         live_route=None
-    ledger=RecruitmentLedger(intake.store.folder)
+    ledger=RecruitmentLedger(intake.store.folder,live_scope=intake.store.live_scope)
     completion=dict(skipped="no send or targeted check")
     if live_route is not None and not args.manual_ref:
         completion=reconcile_completion(intake.store,ledger,host=os.environ["SUPERVISOR_VPS_HOST"],at=when,send=live_route.send)

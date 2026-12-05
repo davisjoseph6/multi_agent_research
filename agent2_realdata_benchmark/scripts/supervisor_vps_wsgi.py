@@ -127,6 +127,8 @@ def make_wsgi_app():
         require_current_pi_bundle(document_bundle,commit)
     from src.prototype.supervisor_live_scope import load_after_verification
     scope=load_after_verification(os.environ["SUPERVISOR_RELEASE_EVIDENCE"],root) if mode=="live" else None
+    from src.prototype.supervisor_acceptance_safety import validate_acceptance_environment
+    validate_acceptance_environment(scope,root,os.environ)
     store=SupervisorSyntheticStore(root,bank=SupervisorBank(BANK),operational=True,
         live_block_randomization=(mode=="live"),live_scope=scope)
     intake=OperationalIntake(
