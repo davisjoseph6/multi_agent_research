@@ -54,9 +54,9 @@ def make_wsgi_app():
                      timeout=5).stdout.strip()
         if dirty:
             raise RuntimeError("LIVE recruitment checkout is modified")
+        if not _release_verified(commit):
+            raise RuntimeError("institutional LIVE release verification required")
         local_policy=local_release.load(ROOT,commit) if local_release.enabled() else None
-        if local_policy is None and not _release_verified(commit):
-            raise RuntimeError("institutional signed LIVE release required")
         # The 16-file signed bundle below is the authoritative source for
         # English/French recruitment privacy PDFs. Do not require an
         # unrelated legacy environment marker that cannot prove approval.
