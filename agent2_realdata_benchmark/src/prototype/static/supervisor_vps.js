@@ -299,6 +299,7 @@
    optLegend.textContent=t("optional");optional.append(optLegend);
    const label=document.createElement("label"),input=document.createElement("input");
    input.type="checkbox";input.id="optional-choice";
+   input.disabled=result.verification_only===true;
    label.append(input,document.createTextNode(result.optional));
    optional.append(label);
  }
