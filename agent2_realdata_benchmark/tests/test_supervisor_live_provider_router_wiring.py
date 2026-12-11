@@ -73,3 +73,39 @@ def test_pending_upgrade_preserves_state_and_requires_disabled_services():
     assert "systemctl reload" not in body
     assert "rm -rf" not in body
     assert "install_live_services.sh activate" not in body
+
+
+def test_recruitment_rejects_failed_shared_verification_before_state_creation(monkeypatch, tmp_path):
+    """Both deployment paths must fail before touching participant state."""
+    import subprocess
+    import pytest
+    from scripts import supervisor_recruitment_wsgi as startup
+
+    commit = "a" * 40
+    monkeypatch.setenv("SUPERVISOR_VPS_MODE", "live")
+    monkeypatch.setenv("SUPERVISOR_VPS_ROOT", str(tmp_path))
+    monkeypatch.setenv("SUPERVISOR_RECRUITMENT_HOST", "study.selfhealing-edu.fr")
+    monkeypatch.setenv("SUPERVISOR_VPS_COMMIT", commit)
+
+    def git_result(args, **kwargs):
+        assert args[0] == "git"
+        return subprocess.CompletedProcess(args, 0,
+            stdout=commit if args[1] == "rev-parse" else "", stderr="")
+
+    def unexpected(*args, **kwargs):
+        pytest.fail("state creation or local-policy load before shared verifier")
+
+    monkeypatch.setattr(startup.subprocess, "run", git_result)
+    monkeypatch.setattr(startup, "RecruitmentLedger", unexpected)
+    monkeypatch.setattr(startup.local_release, "load", unexpected)
+    for local_mode in (False, True):
+        monkeypatch.setattr(startup.local_release, "enabled", lambda: local_mode)
+        called = []
+        def reject(revision):
+            called.append(revision)
+            return False
+        monkeypatch.setattr(startup, "_release_verified", reject)
+        with pytest.raises(RuntimeError, match="release verification required"):
+            startup.make_wsgi_app()
+        assert called == [commit]
+        assert list(tmp_path.iterdir()) == []
