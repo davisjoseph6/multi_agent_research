@@ -14,6 +14,8 @@ import smtplib
 import ssl
 
 from scripts.supervisor_vps_admin import load
+from scripts.supervisor_vps_wsgi import ROOT
+from src.prototype import supervisor_local_release as local_release
 from src.prototype.supervisor_operational_scheduler import reconcile
 from src.prototype.supervisor_mail_providers import (
     build_mail_router, EncryptedRefreshVault, MailDeliveryJournal,
@@ -54,6 +56,9 @@ def main():
     parser.add_argument("--manual-ref",help="verified LIVE only: manually encourage one student after four days")
     args=parser.parse_args()
     intake,mode=load()
+    local_policy=local_release.load(ROOT,os.environ["SUPERVISOR_VPS_COMMIT"]) if mode=="live" and local_release.enabled() else None
+    if local_policy is not None and args.grace_hours!=local_policy.grace_hours:
+        parser.error("worker grace period must match reviewed deployment record")
     guard=None
     scope=intake.store.live_scope
     if scope is not None and scope.acceptance_only:
@@ -89,7 +94,7 @@ def main():
             os.environ["SUPERVISOR_MAIL_AUDIT_DB"],
             os.environ["SUPERVISOR_MAIL_AUDIT_KEY_FILE"],
         )
-        router=build_mail_router(
+        router=local_policy.mail_router(journal) if local_policy else build_mail_router(
             config_file=os.environ["SUPERVISOR_MAIL_CONFIG"],
             approval_file=os.environ["SUPERVISOR_MAIL_APPROVAL"],
             approval_signature=os.environ["SUPERVISOR_MAIL_APPROVAL_SIGNATURE"],
