@@ -114,6 +114,7 @@ class LocalRelease:
     route_id: str
     actors: frozenset
     grace_hours: int
+    calendar_mode: str = "scheduled"
 
     def require_current(self):
         if sha256(protected_bytes(RECORD)).hexdigest() != self.bundle.manifest_sha256:
@@ -156,6 +157,12 @@ def load(root, commit, *, env=None):
                 "source_sha256", "evidence", "documents", "programs",
                 "grace_hours", "mail_config", "mail_actors", "scope", "retention",
                 "supervisor_verification"}
+    # Old reviewed records retain the original dated calendar.
+    if "calendar_mode" in data:
+        expected.add("calendar_mode")
+    calendar_mode=data.get("calendar_mode","scheduled")
+    if calendar_mode not in ("scheduled","manual-only"):
+        raise ValueError("invalid reviewed calendar mode")
     if (set(data) != expected or data["schema"] != SCHEMA or data["commit"] != commit
             or data["existing_approvals_verified_by_operator"] is not True
             or type(data["scope"]) is not dict
@@ -183,6 +190,8 @@ def load(root, commit, *, env=None):
     if data["retention"] != "remove-direct-contacts-at-collection-end":
         raise ValueError("existing approved retention policy must be verified")
     required_evidence = EVIDENCE | ({"supervisor_verification"} if verification else set())
+    if calendar_mode=="manual-only":
+        required_evidence = required_evidence | {"calendar_authorization"}
     if type(data["evidence"]) is not dict or set(data["evidence"]) != required_evidence:
         raise ValueError("existing institutional, ethics and mailbox evidence required")
     for entry in data["evidence"].values():
@@ -226,7 +235,7 @@ def load(root, commit, *, env=None):
     digest = sha256(raw).hexdigest()
     scope = configure_general_live_scope(Scope(), enabled=str(int(verification)), host=HOST)
     return LocalRelease(LocalDocumentBundle(commit, "local-"+digest[:24], digest, docs),
-                        scope.bind_root(STATE), item, route_id, frozenset(actors), grace)
+                        scope.bind_root(STATE), item, route_id, frozenset(actors), grace, calendar_mode)
 
 
 def install_guard(app, release):
