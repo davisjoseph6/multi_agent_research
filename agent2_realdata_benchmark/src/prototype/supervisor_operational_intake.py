@@ -45,7 +45,27 @@ class OperationalIntake:
         if self.store.live_block_randomization:
             from .supervisor_consent_texts import required, NONREWARD_CONSENT_VERSION
             from .supervisor_live_scope import revised_consent
-            return revised_consent(language,email,required,CONSENT_VERSION,NONREWARD_CONSENT_VERSION)
+            statements, optional, version, school = revised_consent(
+                language,email,required,CONSENT_VERSION,NONREWARD_CONSENT_VERSION)
+            from .supervisor_dec10_research_classification import is_nonresearch
+            if is_nonresearch(self.store.live_scope,email):
+                # Same six declarations and native screening, without pretending
+                # that the non-research operator is a student or consenting to publication.
+                copy=list(statements)
+                if language=="en":
+                    copy[0]="I have read the student information sheet as part of verifying the production workflow."
+                    copy[2]="For this verification I will use a test profile with no prior economics or behavioral science course. Eligibility, screening and academic profile answers are verification scenario values."
+                    copy[4]="I understand that no AI points are awarded for these verification records."
+                    copy[5]="I agree to processing my responses for operational verification only, separately from student research. These responses will not be used in research analysis or open-access publication."
+                    optional="Open-access research sharing does not apply to these verification records."
+                else:
+                    copy[0]="avoir lu la notice étudiante dans le cadre de la vérification du parcours en production ;"
+                    copy[2]="utiliser un profil de vérification sans cours préalable d’économie ou de sciences comportementales ; les réponses d’éligibilité, de sélection et de formation sont des valeurs de scénario de vérification ;"
+                    copy[4]="comprendre qu’aucun AI point n’est attribué pour ces données de vérification ;"
+                    copy[5]="accepter le traitement de mes réponses uniquement pour la vérification opérationnelle, séparément des données étudiantes, sans analyse scientifique ni publication en accès ouvert."
+                    optional="Le partage de données scientifiques en accès ouvert ne s’applique pas à ces données de vérification."
+                return tuple(copy),optional,"v1.0-verification-nonresearch-v1",True
+            return statements,optional,version,school
         return required_for_recipient(language,email)
 
     def _enforce_idle_expiry(self, db, row, *, at: datetime) -> None:
@@ -337,9 +357,14 @@ class OperationalIntake:
             statements, optional, version, eligible = self._required(
                 language, row["email"]
             )
-            return dict(required=list(statements), optional=optional,
-                        version=version, ai_points_eligible=eligible,
+            from .supervisor_dec10_research_classification import is_nonresearch
+            verification=is_nonresearch(self.store.live_scope,row["email"])
+            result=dict(required=list(statements), optional=optional,
+                        version=version, ai_points_eligible=eligible and not verification,
                         no_email_exposed=True)
+            if verification:
+                result["verification_only"]=True
+            return result
 
     def reward_eligible(self, token: str, *, at: datetime) -> bool:
         from .supervisor_dec09_demo_scope import DemoScope
@@ -348,7 +373,16 @@ class OperationalIntake:
             return False
         with self.store._tx() as db:
             row=self._record(db,token,at=at)
-            return self._required("en",row["email"])[3]
+            from .supervisor_dec10_research_classification import is_nonresearch
+            return not is_nonresearch(self.store.live_scope,row["email"]) and self._required("en",row["email"])[3]
+
+    def information_is_school(self, token: str, *, at: datetime) -> bool:
+        from .supervisor_dec10_research_classification import is_nonresearch
+        with self.store._tx() as db:
+            row=self._record(db,token,at=at)
+            if is_nonresearch(self.store.live_scope,row["email"]):
+                return True
+        return self.reward_eligible(token,at=at)
 
     def consent(self, token: str, *, checks: list[bool], optional: bool,
                 language: str, at: datetime) -> dict:
@@ -365,6 +399,9 @@ class OperationalIntake:
             )
             if len(checks)!=len(statements):
                 raise SyntheticStudyError("required declaration count mismatch")
+            from .supervisor_dec10_research_classification import is_nonresearch
+            if optional and is_nonresearch(self.store.live_scope,row["email"]):
+                raise SyntheticStudyError("verification records cannot be shared as research")
             db.execute(
                 "UPDATE pii.invitations SET state='consented',consent_lang=?,"
                 "consent_at=?,optional=? WHERE token_hash=?",
