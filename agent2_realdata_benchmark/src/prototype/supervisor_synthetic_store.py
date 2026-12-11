@@ -441,9 +441,9 @@ class SupervisorSyntheticStore:
             prefix = "STUDY_P" if self.operational else "SYN_SUPERVISOR_P"
             ref = f"{prefix}{ordinal + 1:03d}"
             if self.live_block_randomization:
-                from .supervisor_live_allocation import allocate
+                from .supervisor_live_allocation import allocate_general_live
                 try:
-                    group = allocate(db, ordinal, now, limit=self.live_scope.enrollment_limit if self.live_scope is not None else 250)
+                    group = allocate_general_live(db, ordinal, now, scope=self.live_scope, contact_email=contact_email)
                 except ValueError as exc:
                     raise SyntheticStudyError(str(exc)) from exc
             else:
