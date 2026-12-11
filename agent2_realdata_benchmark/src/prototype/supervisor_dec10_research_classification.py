@@ -13,6 +13,12 @@ TABLE="general_live_research_classification"
 FIELDS=("research_cohort","include_in_primary_analysis")
 
 
+def is_nonresearch(scope, contact_email):
+    from .supervisor_live_scope import GeneralLiveScope, SUPERVISOR
+    return (type(scope) is GeneralLiveScope and isinstance(contact_email, str)
+            and contact_email.casefold() == SUPERVISOR)
+
+
 def record(db, learner_id, contact_email, scope, schema="main"):
     from .supervisor_live_scope import GeneralLiveScope
     if type(scope) is not GeneralLiveScope:
@@ -24,7 +30,7 @@ def record(db, learner_id, contact_email, scope, schema="main"):
     # This is the same native participant, not a second registration or allocation.
     if scope.category(contact_email)!="school":
         raise ValueError("Research classification requires school scope")
-    institutional=int(contact_email.casefold()=="yaacoub@aivancity.ai")
+    institutional=int(is_nonresearch(scope, contact_email))
     db.execute(f"CREATE TABLE IF NOT EXISTS {schema}.{TABLE} ("
                "learner_id TEXT PRIMARY KEY REFERENCES participants(learner_id) ON DELETE CASCADE, "
                "institutional_exception INTEGER NOT NULL CHECK(institutional_exception IN (0,1)))")
