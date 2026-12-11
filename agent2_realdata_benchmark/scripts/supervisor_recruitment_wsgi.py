@@ -120,7 +120,7 @@ def make_wsgi_app():
         programs=tuple(v.strip() for v in os.environ.get(
             "SUPERVISOR_PROGRAMS",""
         ).split("|") if v.strip())
-        intake=OperationalIntake(store,programs=programs,inactivity_days=7)
+        intake=OperationalIntake(store,programs=programs,inactivity_days=7,document_bundle=bundle)
         dispatcher=InvitationDispatcher(
             intake=intake,ledger=ledger,sender=mailer,
             hostname=study_host,live_verified=True,
@@ -148,4 +148,7 @@ def make_wsgi_app():
         ),
     )
     from src.prototype.supervisor_acceptance_authorization import install_request_guard
+    if mode=="live" and not scope.acceptance_only:
+        from src.prototype.supervisor_dec10_live_calendar import attach
+        attach(app, manual=True)
     return install_request_guard(app,scope,root,os.environ,commit)

@@ -40,8 +40,12 @@ def make_recruitment_app(
     live_verified: bool = False,
     privacy_notices: dict[str,Path] | None = None,
     intake_rate_secret: bytes | None = None,
-) -> Flask:
+demo_scope=None,) -> Flask:
     """Create application without enabling delivery or human participation."""
+    from .supervisor_dec09_demo_runtime import enable_demo as _enable_dec09_demo
+    _dec09_demo_enabled = _enable_dec09_demo(demo_scope, store=operational_store, ledger=ledger, host=hostname, live=live_verified)
+    if _dec09_demo_enabled and not getattr(dispatcher, '_dec09_demo_enabled', False):
+        raise ValueError('bound demo dispatcher required')
     if not isinstance(ledger,RecruitmentLedger):
         raise TypeError("private recruitment ledger required")
     if not isinstance(hostname,str) or not hostname or "/" in hostname:
@@ -56,7 +60,9 @@ def make_recruitment_app(
                 or not research_db.is_file() or not contacts_db.is_file()
                 or research_db.is_symlink() or contacts_db.is_symlink()):
             raise ValueError("existing non-symlink private databases required")
-    if public_intake_enabled and live_verified is not True:
+    if (public_intake_enabled and live_verified is not True and not (
+            _dec09_demo_enabled is True and hostname == "demo.selfhealing-edu.fr"
+            and proxy_mode is True)):
         raise ValueError("public recruitment forms require signed LIVE release")
     if public_intake_enabled:
         if type(intake_rate_secret) is not bytes or len(intake_rate_secret)<32:
@@ -70,7 +76,12 @@ def make_recruitment_app(
     elif privacy_notices is not None:
         raise ValueError("privacy notices should not be exposed in disabled staging")
     if (dispatcher is not None or inactivity_sender is not None) and live_verified is not True:
-        raise ValueError("signed LIVE release required for all outbound administrative actions")
+        if _dec09_demo_enabled is not True:
+            raise ValueError("signed LIVE release required for all outbound administrative actions")
+        from .supervisor_dec09_demo_runtime import require_demo_outbound
+        require_demo_outbound(demo_scope, store=operational_store, ledger=ledger,
+            dispatcher=dispatcher, sender=inactivity_sender, host=hostname,
+            proxy=proxy_mode, public=public_intake_enabled)
     if dispatcher is not None and not isinstance(dispatcher,InvitationDispatcher):
         raise TypeError("verified invitation dispatcher required")
     notice_digests={
@@ -229,7 +240,7 @@ def make_recruitment_app(
     def capabilities():
         admin()
         return jsonify(
-            invitation_sending_available=dispatcher is not None and live_verified,
+            invitation_sending_available=dispatcher is not None and (live_verified or _dec09_demo_enabled),
             manual_reminders_available=(
                 inactivity_sender is not None and operational_store is not None
                 and live_verified
@@ -240,7 +251,7 @@ def make_recruitment_app(
     @app.post("/control/api/send-invitations")
     def send_invitations():
         user=admin(mutation=True)
-        if dispatcher is None or not live_verified:
+        if dispatcher is None or not (live_verified or _dec09_demo_enabled):
             raise RecruitmentError("signed live invitation sending is not configured")
         selection=body("candidate_ids","select_all")
         all_selected=selection["select_all"]

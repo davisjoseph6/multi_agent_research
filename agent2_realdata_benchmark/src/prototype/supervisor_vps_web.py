@@ -30,7 +30,9 @@ ID_PATTERN=re.compile(r"[A-Za-z0-9_-]{8,100}\Z")
 def make_supervisor_vps_app(intake: OperationalIntake, *,
                             hostname: str, proxy_mode: bool,
                             release_mode: str = "staging",
-                            release_authorized: bool = False) -> Flask:
+                            release_authorized: bool = False, demo_scope=None,) -> Flask:
+    from .supervisor_dec09_demo_runtime import enable_demo as _enable_dec09_demo
+    _dec09_demo_enabled = _enable_dec09_demo(demo_scope, store=intake.store, host=hostname, live=release_authorized or release_mode != 'staging')
     if release_mode == "live" and release_authorized is not True:
         raise ValueError("live enrollment requires independently verified release")
     if release_mode not in ("staging","live"):
@@ -126,7 +128,7 @@ def make_supervisor_vps_app(intake: OperationalIntake, *,
 
     @app.get("/study/")
     def index():
-        return render_template("supervisor_vps.html",release_mode=release_mode)
+        return render_template("supervisor_vps.html",release_mode=release_mode,allow_staging_advance=(release_mode=="staging" and not _dec09_demo_enabled))
 
     @app.get("/study/app.js")
     def js():
@@ -167,7 +169,7 @@ def make_supervisor_vps_app(intake: OperationalIntake, *,
         # approved/versioned consent migration before using that candidate.
         if release_mode=="staging" and not eligible:
             filename="info_sheet_"+language+"_v1.1_nonreward_20261113_review.html"
-        if release_mode=="live":
+        if (release_mode=="live" or _dec09_demo_enabled):
             if intake.document_bundle is None:
                 raise SyntheticStudyError("signed participant document bundle required")
             variant="school" if eligible else "external"
@@ -442,7 +444,7 @@ def make_supervisor_vps_app(intake: OperationalIntake, *,
                 "WHERE s.learner_id=? GROUP BY s.session_no ORDER BY s.session_no",
                 (ref,),
             ).fetchall()
-            if release_mode=="live" and getattr(store,"live_block_randomization",False):
+            if (release_mode=="live" or _dec09_demo_enabled) and getattr(store,"live_block_randomization",False):
                 from .supervisor_live_notifications import receipt_state, progress
                 receipts={r['session_no']:receipt_state(db,ref,r['session_no']) for r in rows}
                 completion_percent=progress(db,ref)
@@ -480,7 +482,7 @@ def make_supervisor_vps_app(intake: OperationalIntake, *,
     # Explicitly non-live reviewer convenience. The real participant
     # endpoint above still enforces the supervisor's 3–5 day schedule.
     # This route is NOT REGISTERED at all in live mode.
-    if release_mode == "staging":
+    if (release_mode == "staging" and not _dec09_demo_enabled):
         @app.post("/study/api/staging-next-session")
         def staging_next_session():
             data()
@@ -510,7 +512,7 @@ def make_supervisor_vps_app(intake: OperationalIntake, *,
         if progress["phase"]!="DONE":
             raise SyntheticStudyError("all sessions must be finished first")
         rewarded=intake.reward_eligible(token,at=now())
-        if release_mode=="live" and store.live_block_randomization:
+        if (release_mode=="live" or _dec09_demo_enabled) and store.live_block_randomization:
             from .supervisor_live_scope import debrief as latest_debrief
             return jsonify(text=latest_debrief(progress["study_language"],rewarded))
         if progress["study_language"]=="fr":

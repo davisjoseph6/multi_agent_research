@@ -437,7 +437,7 @@
      showSurveyQuestion();
    }else if(data.kind==="waiting_next_session"){
      $("question").textContent=t("waiting",parisVisit(data.scheduled_for));
-     visibility($("mode-warning").hidden?"next-session":"staging-next-session");
+     visibility($("mode-warning").dataset.allowStagingAdvance==="yes"?"staging-next-session":"next-session");
    }else if(data.kind==="done"){
      $("question").textContent=t("completed");
    }else throw Error("Unexpected stage "+data.kind);
@@ -818,7 +818,7 @@
  $("feedback-next").addEventListener("click",refresh);
  $("next-session").addEventListener("click",()=>act("next-session"));
  $("staging-next-session").addEventListener("click",()=>{
-   if(!$("mode-warning").hidden)act("staging-next-session");
+   if($("mode-warning").dataset.allowStagingAdvance==="yes")act("staging-next-session");
  });
  $("refresh").addEventListener("click",refresh);
  $("stop-open").addEventListener("click",()=>{if(registered)show("stop")});

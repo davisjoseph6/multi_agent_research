@@ -29,7 +29,8 @@ def progress(db, ref):
 
 
 def validate_link(link, host):
-    if not isinstance(host,str) or not re.fullmatch(r'[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}',host) or 'demo' in host:
+    from .supervisor_dec09_notification_context import demo_notification_host_allowed as _dec09_demo_host_allowed
+    if not isinstance(host,str) or not re.fullmatch(r'[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}',host) or (('demo' in host) and not _dec09_demo_host_allowed(link, host)):
         raise ValueError('approved canonical host required')
     if not isinstance(link,str) or not link.startswith('https://'+host+'/study/#invite='):
         raise ValueError('invalid private link')

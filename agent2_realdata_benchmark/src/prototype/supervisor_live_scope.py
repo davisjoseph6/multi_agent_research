@@ -59,7 +59,7 @@ def from_verified_index(index,root):
     return Scope(**raw).bind_root(root)
 
 def load_after_verification(index_path,root):
-    return from_verified_index(json.loads(Path(index_path).read_text()),root)
+    return _dec10_configured_scope(from_verified_index(json.loads(Path(index_path).read_text()),root))
 
 def revised_consent(language,email,legacy_required,school_version,external_version):
     statements,optional=legacy_required(language)
@@ -81,3 +81,48 @@ def debrief(language,email_is_internal):
         tail=' Pour vos droits, contactez '+DPO+'. Pour les résultats, contactez le responsable indiqué dans la notice.'
     else:raise ValueError('invalid language')
     return text+(' '+reward if email_is_internal else '')+tail
+
+
+# DEC10_EXPLICIT_GENERAL_LIVE_SCOPE_V2
+# This changes eligibility only for an already loaded school-only release scope.
+# It is not a release authorization, consent override, or mail authorization.
+class GeneralLiveScope(Scope):
+    __slots__ = ()
+
+    def category(self, email):
+        if (self.external is False and self.acceptance_only is False and
+                self.enrollment_limit == 250 and isinstance(email, str) and
+                email.casefold() == "yaacoub@aivancity.ai"):
+            return "school"
+        return super().category(email)
+
+
+def configure_general_live_scope(scope, *, enabled="0", host=""):
+    """Keep every legacy scope unchanged unless the operator opts in explicitly."""
+    if enabled == "0":
+        return scope
+    if enabled != "1":
+        raise ValueError("Invalid GENERAL LIVE email exception configuration")
+    if (type(scope) is not Scope or scope.external is not False or
+            scope.acceptance_only is not False or type(scope.enrollment_limit) is not int or
+            scope.enrollment_limit != 250 or host != "study.selfhealing-edu.fr"):
+        raise ValueError("GENERAL LIVE exception requires the ordinary school-only scope and canonical host")
+    # Do not silently drop extra scope data if the native scope evolves.
+    from dataclasses import fields, is_dataclass
+    from inspect import signature
+    expected = {"enrollment_limit", "external", "acceptance_only"}
+    names = ({f.name for f in fields(scope)} if is_dataclass(scope)
+             else set(signature(Scope).parameters))
+    if names != expected:
+        raise ValueError("Unexpected native scope fields; explicit review required")
+    result = GeneralLiveScope(scope.enrollment_limit, scope.external, scope.acceptance_only)
+    if hasattr(scope, "__dict__") and vars(scope) != vars(result):
+        raise ValueError("Native scope has additional instance data; explicit review required")
+    return result
+
+
+def _dec10_configured_scope(scope):
+    import os
+    return configure_general_live_scope(
+        scope, enabled=os.environ.get("SUPERVISOR_GENERAL_LIVE_PI_EXCEPTION", "0"),
+        host=os.environ.get("SUPERVISOR_VPS_HOST", ""))

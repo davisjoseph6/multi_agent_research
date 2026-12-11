@@ -146,4 +146,7 @@ def make_wsgi_app():
         release_authorized=release_ok,
     )
     from src.prototype.supervisor_acceptance_authorization import install_request_guard
+    if mode=="live" and not scope.acceptance_only:
+        from src.prototype.supervisor_dec10_live_calendar import attach
+        attach(app, manual=True)
     return install_request_guard(app,scope,root,os.environ,commit)

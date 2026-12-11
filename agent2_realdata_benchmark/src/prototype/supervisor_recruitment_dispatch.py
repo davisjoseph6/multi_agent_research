@@ -26,12 +26,24 @@ class InvitationDispatcher:
     def __init__(self, *, intake: OperationalIntake,
                  ledger: RecruitmentLedger, sender,
                  hostname: str, live_verified: bool = False,
-                 allow_test_examples: bool = False):
-        if live_verified is not True:
+                 allow_test_examples: bool = False, demo_scope=None,):
+        from .supervisor_dec09_demo_runtime import enable_demo as _enable_dec09_demo
+        self._dec09_demo_enabled = _enable_dec09_demo(demo_scope, store=intake.store, ledger=ledger, sender=sender, host=hostname, live=live_verified)
+        if self._dec09_demo_enabled and sender is None:
+            raise ValueError('demo sender required')
+        self._dec09_demo_binding = (
+            (demo_scope, intake.store, ledger, sender, hostname)
+            if self._dec09_demo_enabled is True else None
+        )
+        if live_verified is not True and self._dec09_demo_enabled is not True:
             raise RecruitmentError("signed institutional LIVE release required")
         if not isinstance(intake,OperationalIntake) or not isinstance(ledger,RecruitmentLedger):
             raise TypeError("private recruitment ledger and operational study required")
-        if type(hostname) is not str or "/" in hostname or "demo" in hostname or "." not in hostname:
+        if (type(hostname) is not str or "/" in hostname or "." not in hostname
+                or ("demo" in hostname and not (
+                    self._dec09_demo_enabled is True
+                    and hostname == "demo.selfhealing-edu.fr"
+                ))):
             raise RecruitmentError("approved non-demo canonical study host required")
         if not hasattr(sender,"send") or not callable(sender.send):
             raise TypeError("signed provider-neutral sender required")
@@ -108,7 +120,9 @@ class InvitationDispatcher:
                 "\n\nPlease review the participant information and provide consent before beginning."
             )
             if self.intake.store.live_block_randomization:
-                subject,body=notice('invitation',session=1,percent=0,link=link,host=self.hostname,email=email)
+                from .supervisor_dec09_notification_context import notification_context
+                with notification_context(self._dec09_demo_binding):
+                    subject,body=notice('invitation',session=1,percent=0,link=link,host=self.hostname,email=email)
             try:
                 # A mailbox choice is authorized by a separately signed
                 # sender policy, never by the caller's researcher role.

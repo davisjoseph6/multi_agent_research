@@ -109,6 +109,10 @@ def main():
     completion=dict(skipped="no send or targeted check")
     if live_route is not None and not args.manual_ref:
         completion=reconcile_completion(intake.store,ledger,host=os.environ["SUPERVISOR_VPS_HOST"],at=when,send=live_route.send)
+    from src.prototype.supervisor_dec10_live_calendar import manual_collection_open
+    if not scope.acceptance_only and not manual_collection_open(at=when):
+        print(json.dumps(dict(session_completion=completion,scheduled_visits="collection closed",incomplete_sessions="collection closed")))
+        return
     if args.manual_ref:
         sessions=dict(skipped="manual targeted check")
     else:

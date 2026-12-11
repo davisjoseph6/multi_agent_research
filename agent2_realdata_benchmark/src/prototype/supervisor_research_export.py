@@ -298,3 +298,7 @@ def build_cohort_research_archive(db: sqlite3.Connection, *,
     if len(output.getbuffer())>max_archive_bytes:
         raise ValueError("compressed research archive exceeds authorized size")
     return output.getvalue()
+
+# GENERAL LIVE research-only metadata; native archive builder retained.
+from .supervisor_dec10_research_classification import wrap_student_export as _wrap_student_export
+build_student_research_archive = _wrap_student_export(build_student_research_archive)

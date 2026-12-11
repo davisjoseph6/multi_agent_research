@@ -85,6 +85,9 @@ class RecruitmentLedger:
     """Restricted PII ledger. Never pass a row to an unauthenticated route."""
 
     def __init__(self, directory: Path, *, live_scope=None):
+        from .supervisor_dec09_demo_scope import DemoScope as _Dec09DemoScope
+        if type(live_scope) is _Dec09DemoScope:
+            self._dec09_demo_root = live_scope.bind_root(directory)
         directory = Path(directory)
         if not directory.is_absolute() or directory.is_symlink():
             raise RecruitmentError("private absolute non-symlink directory required")

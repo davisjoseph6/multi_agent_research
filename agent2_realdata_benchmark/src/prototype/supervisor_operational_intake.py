@@ -342,6 +342,10 @@ class OperationalIntake:
                         no_email_exposed=True)
 
     def reward_eligible(self, token: str, *, at: datetime) -> bool:
+        from .supervisor_dec09_demo_scope import DemoScope
+        if type(self.store.live_scope) is DemoScope:
+            self.store.live_scope.bind_root(self.store.folder)
+            return False
         with self.store._tx() as db:
             row=self._record(db,token,at=at)
             return self._required("en",row["email"])[3]

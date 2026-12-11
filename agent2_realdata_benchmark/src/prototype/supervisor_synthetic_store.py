@@ -8,6 +8,7 @@ of data_to_save.docx, with append-only event/state history.
 """
 from __future__ import annotations
 
+from .supervisor_dec09_demo_scope import session_interval as _dec09_session_interval
 from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 import hashlib
@@ -86,136 +87,7 @@ class SupervisorSyntheticStore:
         if self.research.is_symlink() or self.contacts.is_symlink():
             raise SyntheticStudyError("symlinked databases refused")
         with self._tx() as db:
-            db.executescript("""
-              CREATE TABLE IF NOT EXISTS config (
-                config_version TEXT PRIMARY KEY,
-                created_at TEXT NOT NULL,
-                app_commit TEXT NOT NULL,
-                files_json TEXT NOT NULL,
-                parameters_json TEXT NOT NULL
-              );
-              CREATE TABLE IF NOT EXISTS participants (
-                learner_id TEXT PRIMARY KEY,
-                grp TEXT NOT NULL CHECK(grp IN ('A','B','C')),
-                registered_at TEXT NOT NULL,
-                consent_version TEXT NOT NULL,
-                consent_at TEXT NOT NULL,
-                consent_lang TEXT NOT NULL DEFAULT 'en',
-                study_language TEXT NOT NULL DEFAULT 'en' CHECK(study_language IN ('en','fr')),
-                open_data_consent INTEGER NOT NULL DEFAULT 0,
-                econ_course INTEGER NOT NULL,
-                screening_score INTEGER NOT NULL,
-                eligible INTEGER NOT NULL CHECK(eligible=1),
-                age INTEGER,
-                program TEXT,
-                status TEXT NOT NULL DEFAULT 'active',
-                missed_sessions INTEGER NOT NULL DEFAULT 0,
-                status_changed_at TEXT NOT NULL,
-                config_version TEXT NOT NULL REFERENCES config(config_version)
-              );
-              CREATE TABLE IF NOT EXISTS screening_log (
-                timestamp TEXT NOT NULL,
-                score INTEGER NOT NULL CHECK(score BETWEEN 6 AND 8),
-                eligible INTEGER NOT NULL CHECK(eligible=0)
-              );
-              CREATE TABLE IF NOT EXISTS deletion_log (
-                learner_id TEXT NOT NULL,
-                deleted_at TEXT NOT NULL,
-                channel TEXT NOT NULL CHECK(channel IN ('website','email'))
-              );
-              CREATE TABLE IF NOT EXISTS collection_status (
-                one INTEGER PRIMARY KEY CHECK(one=1),
-                closed_at TEXT
-              );
-              CREATE TABLE IF NOT EXISTS erasure_authorization (
-                one INTEGER PRIMARY KEY CHECK(one=1)
-              );
-              CREATE TABLE IF NOT EXISTS sessions (
-                learner_id TEXT NOT NULL REFERENCES participants(learner_id),
-                session_no INTEGER NOT NULL CHECK(session_no IN (1,2,3)),
-                scheduled_for TEXT NOT NULL,
-                started_at TEXT,
-                ended_at TEXT,
-                status TEXT NOT NULL DEFAULT 'scheduled',
-                PRIMARY KEY(learner_id,session_no)
-              );
-              CREATE TABLE IF NOT EXISTS learner_state (
-                learner_id TEXT PRIMARY KEY REFERENCES participants(learner_id),
-                updated_at TEXT NOT NULL,
-                session_no INTEGER NOT NULL,
-                step TEXT NOT NULL,
-                step_index INTEGER NOT NULL,
-                pending_recovery TEXT,
-                state_json TEXT NOT NULL
-              );
-              CREATE TABLE IF NOT EXISTS events (
-                event_id INTEGER PRIMARY KEY AUTOINCREMENT,
-                learner_id TEXT NOT NULL REFERENCES participants(learner_id),
-                session_no INTEGER NOT NULL,
-                request_id TEXT NOT NULL UNIQUE,
-                shown_at TEXT NOT NULL,
-                answered_at TEXT NOT NULL,
-                response_time_ms INTEGER NOT NULL,
-                phase TEXT NOT NULL,
-                block_index INTEGER,
-                mode TEXT,
-                action_type TEXT NOT NULL,
-                question_id TEXT,
-                concept_id TEXT,
-                bloom_level INTEGER,
-                options_shown TEXT,
-                answer_given TEXT,
-                is_correct INTEGER,
-                content_id TEXT,
-                display_language TEXT CHECK(display_language IN ('en','fr')),
-                free_text TEXT,
-                mastery_before REAL,
-                mastery_after REAL,
-                D_before REAL,
-                D_after REAL,
-                bloom_after INTEGER,
-                rule_tags TEXT,
-                trigger TEXT,
-                recovery_attempt TEXT,
-                recovery_outcome TEXT
-              );
-              CREATE TABLE IF NOT EXISTS state_history (
-                event_id INTEGER PRIMARY KEY REFERENCES events(event_id),
-                learner_id TEXT NOT NULL REFERENCES participants(learner_id),
-                state_json TEXT NOT NULL
-              );
-              CREATE TABLE IF NOT EXISTS surveys (
-                learner_id TEXT NOT NULL REFERENCES participants(learner_id),
-                session_no INTEGER NOT NULL,
-                submitted_at TEXT NOT NULL,
-                Q1 INTEGER NOT NULL CHECK(Q1 BETWEEN 1 AND 7),
-                Q2 INTEGER NOT NULL CHECK(Q2 BETWEEN 1 AND 7),
-                Q3 INTEGER NOT NULL CHECK(Q3 BETWEEN 1 AND 7),
-                Q4 INTEGER NOT NULL CHECK(Q4 BETWEEN 1 AND 7),
-                Q5 INTEGER NOT NULL CHECK(Q5 BETWEEN 1 AND 7),
-                Q6 INTEGER NOT NULL CHECK(Q6 BETWEEN 1 AND 7),
-                time_ms INTEGER NOT NULL,
-                PRIMARY KEY(learner_id,session_no)
-              );
-              CREATE TRIGGER IF NOT EXISTS no_event_update
-                BEFORE UPDATE ON events BEGIN
-                  SELECT RAISE(ABORT,'events append-only');
-                END;
-              DROP TRIGGER IF EXISTS no_event_delete;
-              CREATE TRIGGER no_event_delete
-                BEFORE DELETE ON events
-                WHEN NOT EXISTS(SELECT one FROM erasure_authorization)
-                BEGIN SELECT RAISE(ABORT,'events append-only'); END;
-              CREATE TRIGGER IF NOT EXISTS no_history_update
-                BEFORE UPDATE ON state_history BEGIN
-                  SELECT RAISE(ABORT,'history append-only');
-                END;
-              DROP TRIGGER IF EXISTS no_history_delete;
-              CREATE TRIGGER no_history_delete
-                BEFORE DELETE ON state_history
-                WHEN NOT EXISTS(SELECT one FROM erasure_authorization)
-                BEGIN SELECT RAISE(ABORT,'history append-only'); END;
-            """)
+            db.executescript("\n              CREATE TABLE IF NOT EXISTS config (\n                config_version TEXT PRIMARY KEY,\n                created_at TEXT NOT NULL,\n                app_commit TEXT NOT NULL,\n                files_json TEXT NOT NULL,\n                parameters_json TEXT NOT NULL\n              );\n              CREATE TABLE IF NOT EXISTS participants (\n                learner_id TEXT PRIMARY KEY,\n                grp TEXT NOT NULL CHECK(grp IN ('A','B','C')),\n                registered_at TEXT NOT NULL,\n                consent_version TEXT NOT NULL,\n                consent_at TEXT NOT NULL,\n                consent_lang TEXT NOT NULL DEFAULT 'en',\n                study_language TEXT NOT NULL DEFAULT 'en' CHECK(study_language IN ('en','fr')),\n                open_data_consent INTEGER NOT NULL DEFAULT 0,\n                econ_course INTEGER NOT NULL,\n                screening_score INTEGER NOT NULL,\n                eligible INTEGER NOT NULL CHECK(eligible=1),\n                age INTEGER,\n                program TEXT,\n                status TEXT NOT NULL DEFAULT 'active',\n                missed_sessions INTEGER NOT NULL DEFAULT 0,\n                status_changed_at TEXT NOT NULL,\n                config_version TEXT NOT NULL REFERENCES config(config_version)\n              );\n              CREATE TABLE IF NOT EXISTS screening_log (\n                timestamp TEXT NOT NULL,\n                score INTEGER NOT NULL CHECK(score BETWEEN 6 AND 8),\n                eligible INTEGER NOT NULL CHECK(eligible=0)\n              );\n              CREATE TABLE IF NOT EXISTS deletion_log (\n                learner_id TEXT NOT NULL,\n                deleted_at TEXT NOT NULL,\n                channel TEXT NOT NULL CHECK(channel IN ('website','email'))\n              );\n              CREATE TABLE IF NOT EXISTS collection_status (\n                one INTEGER PRIMARY KEY CHECK(one=1),\n                closed_at TEXT\n              );\n              CREATE TABLE IF NOT EXISTS erasure_authorization (\n                one INTEGER PRIMARY KEY CHECK(one=1)\n              );\n              CREATE TABLE IF NOT EXISTS sessions (\n                learner_id TEXT NOT NULL REFERENCES participants(learner_id),\n                session_no INTEGER NOT NULL CHECK(session_no IN (1,2,3)),\n                scheduled_for TEXT NOT NULL,\n                started_at TEXT,\n                ended_at TEXT,\n                status TEXT NOT NULL DEFAULT 'scheduled',\n                PRIMARY KEY(learner_id,session_no)\n              );\n              CREATE TABLE IF NOT EXISTS learner_state (\n                learner_id TEXT PRIMARY KEY REFERENCES participants(learner_id),\n                updated_at TEXT NOT NULL,\n                session_no INTEGER NOT NULL,\n                step TEXT NOT NULL,\n                step_index INTEGER NOT NULL,\n                pending_recovery TEXT,\n                state_json TEXT NOT NULL\n              );\n              CREATE TABLE IF NOT EXISTS events (\n                event_id INTEGER PRIMARY KEY AUTOINCREMENT,\n                learner_id TEXT NOT NULL REFERENCES participants(learner_id),\n                session_no INTEGER NOT NULL,\n                request_id TEXT NOT NULL UNIQUE,\n                shown_at TEXT NOT NULL,\n                answered_at TEXT NOT NULL,\n                response_time_ms INTEGER NOT NULL,\n                phase TEXT NOT NULL,\n                block_index INTEGER,\n                mode TEXT,\n                action_type TEXT NOT NULL,\n                question_id TEXT,\n                concept_id TEXT,\n                bloom_level INTEGER,\n                options_shown TEXT,\n                answer_given TEXT,\n                is_correct INTEGER,\n                content_id TEXT,\n                display_language TEXT CHECK(display_language IN ('en','fr')),\n                free_text TEXT,\n                mastery_before REAL,\n                mastery_after REAL,\n                D_before REAL,\n                D_after REAL,\n                bloom_after INTEGER,\n                rule_tags TEXT,\n                trigger TEXT,\n                recovery_attempt TEXT,\n                recovery_outcome TEXT\n              );\n              CREATE TABLE IF NOT EXISTS state_history (\n                event_id INTEGER PRIMARY KEY REFERENCES events(event_id),\n                learner_id TEXT NOT NULL REFERENCES participants(learner_id),\n                state_json TEXT NOT NULL\n              );\n              CREATE TABLE IF NOT EXISTS surveys (\n                learner_id TEXT NOT NULL REFERENCES participants(learner_id),\n                session_no INTEGER NOT NULL,\n                submitted_at TEXT NOT NULL,\n                Q1 INTEGER NOT NULL CHECK(Q1 BETWEEN 1 AND 7),\n                Q2 INTEGER NOT NULL CHECK(Q2 BETWEEN 1 AND 7),\n                Q3 INTEGER NOT NULL CHECK(Q3 BETWEEN 1 AND 7),\n                Q4 INTEGER NOT NULL CHECK(Q4 BETWEEN 1 AND 7),\n                Q5 INTEGER NOT NULL CHECK(Q5 BETWEEN 1 AND 7),\n                Q6 INTEGER NOT NULL CHECK(Q6 BETWEEN 1 AND 7),\n                time_ms INTEGER NOT NULL,\n                PRIMARY KEY(learner_id,session_no)\n              );\nBEGIN IMMEDIATE;\n\n              CREATE TRIGGER IF NOT EXISTS no_event_update\n                BEFORE UPDATE ON events BEGIN\n                  SELECT RAISE(ABORT,'events append-only');\n                END;\n              DROP TRIGGER IF EXISTS no_event_delete;\n              CREATE TRIGGER no_event_delete\n                BEFORE DELETE ON events\n                WHEN NOT EXISTS(SELECT one FROM erasure_authorization)\n                BEGIN SELECT RAISE(ABORT,'events append-only'); END;\n              CREATE TRIGGER IF NOT EXISTS no_history_update\n                BEFORE UPDATE ON state_history BEGIN\n                  SELECT RAISE(ABORT,'history append-only');\n                END;\n              DROP TRIGGER IF EXISTS no_history_delete;\n              CREATE TRIGGER no_history_delete\n                BEFORE DELETE ON state_history\n                WHEN NOT EXISTS(SELECT one FROM erasure_authorization)\n                BEGIN SELECT RAISE(ABORT,'history append-only'); END;\n            \nCOMMIT;\n")
             db.executescript("""
               CREATE TABLE IF NOT EXISTS pii.contacts (
                 learner_id TEXT PRIMARY KEY,
@@ -590,6 +462,8 @@ class SupervisorSyntheticStore:
                  consent_lang, int(open_data_consent), int(econ_course), score, 1, age,
                  program, "active", 0, now, "supervisor_20261111_v1"),
             )
+            from .supervisor_dec10_research_classification import record as _record_research_classification
+            _record_research_classification(db, ref, contact_email, self.live_scope, 'main')
             db.execute(
                 "INSERT INTO pii.contacts(learner_id,email,token_hash,token_created_at)"
                 " VALUES(?,?,?,?)",
@@ -895,9 +769,12 @@ class SupervisorSyntheticStore:
                 ).fetchone()
                 if (next_session is None or next_session["status"]!="scheduled"):
                     raise SyntheticStudyError("upcoming session not available")
-                earliest=at + timedelta(days=3)
+                interval=_dec09_session_interval(self, timedelta(days=3))
+                earliest=at + interval
                 planned=datetime.fromisoformat(next_session["scheduled_for"])
-                if planned < earliest:
+                if planned < earliest or (
+                    interval != timedelta(days=3) and planned > earliest
+                ):
                     db.execute(
                         "UPDATE sessions SET scheduled_for=? "
                         "WHERE learner_id=? AND session_no=? AND status='scheduled'",
