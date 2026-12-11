@@ -152,7 +152,22 @@ def test_native_250_questionnaires_and_invitations(tmp_path):
     for address in selected:
         message = next(body for to, _, body in captures if to == address)
         token = re.search(r"https://study\.selfhealing-edu\.fr/study/\#invite=([A-Za-z0-9_-]{32,})", message).group(1)
-        declarations = intake.consent_requirements(token, language="en", at=at)["required"]
+        copy = intake.consent_requirements(token, language="en", at=at)
+        declarations = copy["required"]
+        assert len(declarations)==6
+        if address==PI:
+            assert copy["verification_only"] is True
+            assert copy["ai_points_eligible"] is False
+            assert "operational verification only" in declarations[5]
+            assert intake.information_is_school(token,at=at)
+            assert not intake.reward_eligible(token,at=at)
+            with pytest.raises(ValueError,match="cannot be shared"):
+                intake.consent(token,checks=[True]*6,optional=True,language="en",at=at)
+            fr=intake.consent_requirements(token,language="fr",at=at)
+            assert len(fr["required"])==6 and fr["verification_only"] is True
+        else:
+            assert copy["ai_points_eligible"] is True
+            assert "verification_only" not in copy
         intake.consent(token, checks=[True]*len(declarations), optional=False, language="en", at=at)
         answers = {q.question_id: (
             q.correct_answer if i < 4 else next(k for k in "ABCD" if k != q.correct_answer)
@@ -166,6 +181,7 @@ def test_native_250_questionnaires_and_invitations(tmp_path):
         )}
         assert set(records) == set(selected)
         assert classification(db, records[PI])["include_in_primary_analysis"] is False
+        assert db.execute("SELECT open_data_consent FROM participants WHERE learner_id=?",(records[PI],)).fetchone()[0]==0
         assert student_research_ids(db) == [records[selected[1]]]
         assert db.execute("SELECT COUNT(*) FROM live_randomization_draws").fetchone()[0] == 1
         assert db.execute("SELECT COUNT(*) FROM live_verification_randomization_draws").fetchone()[0] == 1
