@@ -117,8 +117,33 @@ def test_native_250_questionnaires_and_invitations(tmp_path):
     route=MailRoute(sender=FakeSender(),provider="graph_application",sender_email="quiz-adaptatif@aivancity.ai",
                     journal=MailDeliveryJournal(state/"mail_audit.sqlite3",key),identifier="fictional_live")
     router=MailRouter(routes={"fictional_live":route},default="fictional_live",by_actor={actor:"fictional_live"},allowed_actors={"fictional_live": {actor}})
-    dispatcher=InvitationDispatcher(intake=intake,ledger=ledger,sender=router,hostname="study.selfhealing-edu.fr",live_verified=True)
-    for email in addresses:
+    window=[True]
+    dispatcher=InvitationDispatcher(intake=intake,ledger=ledger,sender=router,hostname="study.selfhealing-edu.fr",live_verified=True,automatic_window=lambda:window[0])
+    from src.prototype.supervisor_recruitment_web import make_recruitment_app
+    app=make_recruitment_app(ledger,hostname="study.selfhealing-edu.fr",proxy_mode=True,
+        public_intake_enabled=True,live_verified=True,dispatcher=dispatcher,
+        privacy_notices={"en":doc,"fr":doc},intake_rate_secret=b"x"*32,
+        automatic_invitations=True)
+    client=app.test_client()
+    def apply(email):
+        return client.post("/interest/api/apply",base_url="https://study.selfhealing-edu.fr",
+            headers={"Origin":"https://study.selfhealing-edu.fr","X-Study-Request":"1","X-Forwarded-Proto":"https"},
+            json=dict(email=email,first_name="Fictional",last_name="Participant",questionnaire="school",
+                language="en",privacy_accepted=True))
+    for email in addresses[:2]:
+        assert apply(email).get_json()==dict(received=True,no_enrollment=True,invitation_queued=True)
+    assert apply(addresses[0]).status_code==202
+    assert len(ledger.pending_automatic_invitations())==2
+    assert not captures
+    window[0]=False
+    assert dispatcher.dispatch_automatic(at=at)["accepted"]==0
+    assert not captures
+    window[0]=True
+    assert dispatcher.dispatch_automatic(at=at)["accepted"]==2
+    assert dispatcher.dispatch_automatic(at=at)["accepted"]==0
+    assert len(captures)==2
+    assert not ledger.pending_automatic_invitations()
+    for email in addresses[2:]:
         ledger.apply(email=email,first_name="Fictional",last_name="Participant",questionnaire="school",language="en",
                      privacy_accepted=True,at=at,privacy_sha256=document_sha256)
     rows=ledger.candidates(); assert len(rows)==250
@@ -126,8 +151,10 @@ def test_native_250_questionnaires_and_invitations(tmp_path):
     for row in rows:
         values=[row[k] for k in ("id","candidate_id") if k in row]
         assert values and len(set(values))==1 and type(values[0]) is int
-        ids.append(values[0])
-    for start in range(0,250,10):
+        if row["invitation_status"]!="accepted":
+            ids.append(values[0])
+    assert len(ids)==248
+    for start in range(0,len(ids),10):
         batch=ids[start:start+10]
         assert ledger.approve(ids=batch,actor=actor,at=at)==len(batch)
         dispatcher.dispatch(actor=actor,at=at,ids=batch,all_approved=False)
