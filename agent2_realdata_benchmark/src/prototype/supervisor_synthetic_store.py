@@ -1066,15 +1066,20 @@ class SupervisorSyntheticStore:
         """Operator-only local export; no participant-facing HTTP endpoint."""
         with self._tx() as db:
             rows=db.execute(
-                "SELECT c.email,p.status_changed_at "
+                "SELECT p.learner_id,c.email,p.status_changed_at "
                 "FROM participants p JOIN pii.contacts c "
                 "ON p.learner_id=c.learner_id "
                 "WHERE p.status='completed' ORDER BY p.learner_id",
             ).fetchall()
-            return [
-                {"email":r["email"],"completed_at":r["status_changed_at"]}
-                for r in rows if self.operational or r["email"].lower().endswith(".test")
-            ]
+            from .supervisor_dec10_research_classification import classification
+            result=[]
+            for r in rows:
+                labels=classification(db,r["learner_id"])
+                if labels is not None and labels["include_in_primary_analysis"] is not True:
+                    continue
+                if self.operational or r["email"].lower().endswith(".test"):
+                    result.append({"email":r["email"],"completed_at":r["status_changed_at"]})
+            return result
 
     def close_collection(self) -> dict:
         """Wipe fictional PII; separate backup purge must be verified."""
