@@ -144,3 +144,31 @@ def test_native_250_questionnaires_and_invitations(tmp_path):
     reopened=RecruitmentLedger(state,live_scope=scope)
     assert len(reopened.candidates())==250
     assert not reopened.selected_for_invitation(all_approved=True)
+
+    # Exercise actual native consent, screening and enrollment for both categories.
+    from src.prototype.supervisor_dec10_research_classification import classification
+    from src.prototype.supervisor_research_export import student_research_ids
+    selected = (PI, "fictional001@aivancity.education")
+    for address in selected:
+        message = next(body for to, _, body in captures if to == address)
+        token = re.search(r"https://study\.selfhealing-edu\.fr/study/\#invite=([A-Za-z0-9_-]{32,})", message).group(1)
+        declarations = intake.consent_requirements(token, language="en", at=at)["required"]
+        intake.consent(token, checks=[True]*len(declarations), optional=False, language="en", at=at)
+        answers = {q.question_id: (
+            q.correct_answer if i < 4 else next(k for k in "ABCD" if k != q.correct_answer)
+        ) for i,q in enumerate(bank.forms["screening"])}
+        assert intake.screening(token, answers=answers, at=at)["eligible"]
+        assert intake.register(token, age=25, program="Fictional Programme", at=at)["registered"]
+
+    with store._tx() as db:
+        records = {r["email"]:r["learner_id"] for r in db.execute(
+            "SELECT email,learner_id FROM pii.contacts"
+        )}
+        assert set(records) == set(selected)
+        assert classification(db, records[PI])["include_in_primary_analysis"] is False
+        assert student_research_ids(db) == [records[selected[1]]]
+        assert db.execute("SELECT COUNT(*) FROM live_randomization_draws").fetchone()[0] == 1
+        assert db.execute("SELECT COUNT(*) FROM live_verification_randomization_draws").fetchone()[0] == 1
+        assert db.execute("SELECT ordinal FROM live_randomization_draws").fetchone()[0] == 0
+        assert db.execute("SELECT ordinal FROM live_verification_randomization_draws").fetchone()[0] == 0
+        assert db.execute("SELECT COUNT(*) FROM sessions").fetchone()[0] == 6
