@@ -13,7 +13,7 @@ from pathlib import Path
 import stat
 
 from .supervisor_live_content_review import source_hashes, COMMIT
-from .supervisor_live_scope import Scope
+from .supervisor_live_scope import Scope, configure_general_live_scope
 from .supervisor_mail_providers import (
     CONFIG_SCHEMA, GUID, ADMIN_EMAILS, MailRoute, MailRouter, GraphMailSender,
 )
@@ -98,10 +98,10 @@ class LocalDocumentBundle:
 
 
 class StudentMailRoute(MailRoute):
-    """Enforce school eligibility before reserving a delivery or contacting Graph."""
+    """Enforce the locally reviewed exact recipient scope before contacting Graph."""
     def send(self, *, to, subject, body, delivery_key=None):
         self.release_guard()
-        if Scope().category(to) != "school":
+        if self.release_scope.category(to) != "school":
             raise ValueError("recipient outside student-only release")
         return super().send(to=to, subject=subject, body=body, delivery_key=delivery_key)
 
@@ -129,6 +129,7 @@ class LocalRelease:
         route = StudentMailRoute(sender=sender, provider="graph_application",
                           sender_email=item["email"], journal=journal, identifier=self.route_id)
         route.release_guard = self.require_current
+        route.release_scope = self.scope
         return MailRouter({self.route_id: route}, self.route_id,
                           allowed_actors={self.route_id: self.actors})
 
@@ -146,14 +147,15 @@ def load(root, commit, *, env=None):
             or any(env.get(k) != HOST for k in (
                 "SUPERVISOR_VPS_HOST", "SUPERVISOR_RECRUITMENT_HOST"))
             or not COMMIT.fullmatch(commit) or env.get("SUPERVISOR_VPS_COMMIT") != commit
-            or env.get("SUPERVISOR_GENERAL_LIVE_PI_EXCEPTION", "0") != "0"
+            or env.get("SUPERVISOR_GENERAL_LIVE_PI_EXCEPTION", "0") not in ("0", "1")
             or env.get("SUPERVISOR_MAIL_TRANSPORT") != "provider_router"):
-        raise ValueError("local release restricted to exact student-only production configuration")
+        raise ValueError("local release restricted to exact production configuration")
     raw = protected_bytes(RECORD)
     data = _json(raw)
     expected = {"schema", "commit", "existing_approvals_verified_by_operator",
                 "source_sha256", "evidence", "documents", "programs",
-                "grace_hours", "mail_config", "mail_actors", "scope", "retention"}
+                "grace_hours", "mail_config", "mail_actors", "scope", "retention",
+                "supervisor_verification"}
     if (set(data) != expected or data["schema"] != SCHEMA or data["commit"] != commit
             or data["existing_approvals_verified_by_operator"] is not True
             or type(data["scope"]) is not dict
@@ -162,6 +164,10 @@ def load(root, commit, *, env=None):
             or data["scope"].get("acceptance_only") is not False
             or data["scope"] != {"enrollment_limit": 250, "external": False, "acceptance_only": False}):
         raise ValueError("existing approval review and exact student-only release required")
+    verification = data["supervisor_verification"]
+    if (type(verification) is not bool or
+            env.get("SUPERVISOR_GENERAL_LIVE_PI_EXCEPTION", "0") != str(int(verification))):
+        raise ValueError("reviewed supervisor verification scope does not match configuration")
     if data["source_sha256"] != source_hashes(root):
         raise ValueError("reviewed executable content changed")
     programs = data["programs"]
@@ -176,7 +182,8 @@ def load(root, commit, *, env=None):
         raise ValueError("approved missed-session grace configuration changed")
     if data["retention"] != "remove-direct-contacts-at-collection-end":
         raise ValueError("existing approved retention policy must be verified")
-    if type(data["evidence"]) is not dict or set(data["evidence"]) != EVIDENCE:
+    required_evidence = EVIDENCE | ({"supervisor_verification"} if verification else set())
+    if type(data["evidence"]) is not dict or set(data["evidence"]) != required_evidence:
         raise ValueError("existing institutional, ethics and mailbox evidence required")
     for entry in data["evidence"].values():
         _checked(entry)
@@ -217,8 +224,9 @@ def load(root, commit, *, env=None):
         raise ValueError("private production mail audit required")
     protected_bytes(env["SUPERVISOR_MAIL_AUDIT_KEY_FILE"])
     digest = sha256(raw).hexdigest()
+    scope = configure_general_live_scope(Scope(), enabled=str(int(verification)), host=HOST)
     return LocalRelease(LocalDocumentBundle(commit, "local-"+digest[:24], digest, docs),
-                        Scope().bind_root(STATE), item, route_id, frozenset(actors), grace)
+                        scope.bind_root(STATE), item, route_id, frozenset(actors), grace)
 
 
 def install_guard(app, release):
