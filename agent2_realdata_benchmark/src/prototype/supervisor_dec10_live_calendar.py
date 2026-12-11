@@ -7,7 +7,9 @@ from .supervisor_dec09_calendar import recruitment_open, collection_open
 READ_OR_RIGHTS=frozenset({"/study/api/exchange", "/study/api/status", "/study/api/consent-copy",
     "/study/api/session-summary", "/study/api/withdraw", "/study/api/programs"})
 
-def attach(app, *, clock=None, manual=False, state_loader=None):
+def attach(app, *, clock=None, manual=False, state_loader=None, calendar_mode="scheduled"):
+    if calendar_mode not in ("scheduled", "manual-only") or (calendar_mode=="manual-only" and not manual):
+        raise ValueError("invalid verified calendar mode")
     now=clock or (lambda: datetime.now(timezone.utc))
     @app.before_request
     def _production_calendar():
@@ -15,7 +17,7 @@ def attach(app, *, clock=None, manual=False, state_loader=None):
         if request.method not in ("POST", "PUT", "PATCH", "DELETE"):
             return None
         at=now()
-        recruit,collect=(effective_windows(at,state_loader=state_loader) if manual else (recruitment_open(at=at),collection_open(at=at)))
+        recruit,collect=(effective_windows(at,state_loader=state_loader,calendar_mode=calendar_mode) if manual else (recruitment_open(at=at),collection_open(at=at)))
         if (path=="/interest/api/apply" or (manual and path in ("/control/api/approve", "/control/api/send-invitations"))) and not recruit:
             return jsonify(error="Recruitment is closed"),409
         if not collect:
@@ -26,7 +28,7 @@ def attach(app, *, clock=None, manual=False, state_loader=None):
     return app
 
 
-# Runtime operator stop switches. They cannot extend the approved calendar.
+# Runtime operator stop switches. The verified release fixes the calendar mode.
 import json, os, stat, fcntl, tempfile
 from pathlib import Path
 STATE=Path("/etc/ijcai-supervisor-live/study-window.json")
@@ -44,18 +46,24 @@ def _read_state(path=STATE, *, owner=0):
         raise ValueError("inconsistent operator state")
     return d
 
-def effective_windows(at, *, state_loader=None):
+def effective_windows(at, *, state_loader=None, calendar_mode="scheduled"):
     try:
         d=(state_loader or _read_state)()
         if any(type(d.get(k)) is not bool for k in ("recruitment_open","collection_open")):
             return False,False
+        if calendar_mode not in ("scheduled","manual-only") or d.get("calendar_mode","scheduled")!=calendar_mode:
+            return False,False
+        if d["recruitment_open"] and not d["collection_open"]:
+            return False,False
+        if calendar_mode=="manual-only":
+            return d["recruitment_open"],d["collection_open"]
         collect=d["collection_open"] and collection_open(at=at)
         return collect and d["recruitment_open"] and recruitment_open(at=at),collect
     except (OSError,ValueError,TypeError,AttributeError):
         return False,False
 
-def manual_collection_open(*,at=None):
-    return effective_windows(at)[1]
+def manual_collection_open(*,at=None,calendar_mode="scheduled"):
+    return effective_windows(at,calendar_mode=calendar_mode)[1]
 
 def operator_command(action):
     # The deployment procedure must provision the initial root-owned state only
@@ -88,8 +96,8 @@ def operator_command(action):
                 finally: os.close(dirfd)
             finally:
                 if os.path.exists(name): os.unlink(name)
-        r,c=effective_windows(datetime.now(timezone.utc))
-        print(json.dumps({"manual_recruitment_open":d["recruitment_open"],"manual_collection_open":d["collection_open"],"effective_recruitment_open":r,"effective_collection_open":c,"recruitment_closed_at":d.get("recruitment_closed_at"),"collection_closed_at":d.get("collection_closed_at")},indent=2))
+        r,c=effective_windows(datetime.now(timezone.utc),calendar_mode=d.get("calendar_mode","scheduled"))
+        print(json.dumps({"calendar_mode":d.get("calendar_mode","scheduled"),"manual_recruitment_open":d["recruitment_open"],"manual_collection_open":d["collection_open"],"effective_recruitment_open":r,"effective_collection_open":c,"recruitment_closed_at":d.get("recruitment_closed_at"),"collection_closed_at":d.get("collection_closed_at")},indent=2))
 
 if __name__=="__main__":
     import argparse
