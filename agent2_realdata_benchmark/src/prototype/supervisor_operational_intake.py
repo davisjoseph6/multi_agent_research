@@ -377,12 +377,12 @@ class OperationalIntake:
             return not is_nonresearch(self.store.live_scope,row["email"]) and self._required("en",row["email"])[3]
 
     def information_is_school(self, token: str, *, at: datetime) -> bool:
-        from .supervisor_dec10_research_classification import is_nonresearch
+        from .supervisor_live_scope import GeneralLiveScope
+        if type(self.store.live_scope) is not GeneralLiveScope:
+            return self.reward_eligible(token,at=at)
         with self.store._tx() as db:
             row=self._record(db,token,at=at)
-            if is_nonresearch(self.store.live_scope,row["email"]):
-                return True
-        return self.reward_eligible(token,at=at)
+            return self._required("en",row["email"])[3]
 
     def consent(self, token: str, *, checks: list[bool], optional: bool,
                 language: str, at: datetime) -> dict:
