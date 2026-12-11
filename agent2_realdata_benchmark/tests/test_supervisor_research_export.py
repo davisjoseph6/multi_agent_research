@@ -250,3 +250,58 @@ def test_cohort_download_through_authenticated_control(prepared):
         count=db.execute("SELECT COUNT(*) FROM audit WHERE "
                          "action='pseudonymous_cohort_research_export'").fetchone()[0]
     assert count==1
+
+
+def test_classified_nonresearch_records_excluded_from_all_student_outputs(prepared):
+    """Fictional operational fixture; exercise durable metadata, not email inference."""
+    from src.prototype.supervisor_dec10_research_classification import record, TABLE
+    from src.prototype.supervisor_live_scope import Scope, configure_general_live_scope, SUPERVISOR
+    from src.prototype.supervisor_research_export import (
+        build_cohort_research_archive, student_research_ids,
+    )
+    from src.prototype.supervisor_recruitment_metrics import inter_answer_times, mastery_series
+
+    suite, ref, _ = prepared
+    store = suite["store"]
+    scope = configure_general_live_scope(Scope(), enabled="1", host="study.selfhealing-edu.fr")
+    with store._tx() as db:
+        # Assign synthetic metadata to the existing test fixture only.
+        record(db, ref, SCHOOL, scope)
+        assert student_research_ids(db) == [ref]
+        assert inter_answer_times(db, learner_id=ref)
+        assert mastery_series(db, ref)["learner_id"] == ref
+        db.execute("UPDATE participants SET status='completed' WHERE learner_id=?", (ref,))
+    assert len(store.points_export()) == 1
+    with store._tx() as db:
+        db.execute(f"DELETE FROM {TABLE} WHERE learner_id=?", (ref,))
+        record(db, ref, SUPERVISOR, scope)
+        assert student_research_ids(db) == []
+        with pytest.raises(ValueError, match="non-research"):
+            build_student_research_archive(db, learner_id=ref)
+        with pytest.raises(ValueError, match="non-research"):
+            mastery_series(db, ref)
+        assert inter_answer_times(db) == []
+        assert inter_answer_times(db, learner_id=ref) == []
+        with ZipFile(BytesIO(build_cohort_research_archive(db))) as archive:
+            manifest = json.loads(archive.read("cohort_manifest.json"))
+            assert manifest["student_count"] == 0
+            assert manifest["student_ids"] == []
+            assert archive.namelist() == ["cohort_manifest.json"]
+        assert db.execute("SELECT COUNT(*) FROM events WHERE learner_id=?", (ref,)).fetchone()[0] > 0
+    assert store.points_export() == []
+    staff = login(suite)
+    assert staff.get(f"/control/api/research-export/{ref}.zip").status_code == 409
+    assert staff.get(f"/control/api/mastery/{ref}").status_code == 409
+    assert staff.get(f"/control/api/question-intervals?learner_id={ref}").status_code == 409
+    response = staff.get("/control/api/research-export-all.zip")
+    assert response.status_code == 200
+    with ZipFile(BytesIO(response.data)) as archive:
+        assert json.loads(archive.read("cohort_manifest.json"))["student_count"] == 0
+
+    # An unclassified record in a classified database must not become a student by default.
+    with store._tx() as db:
+        db.execute(f"DELETE FROM {TABLE} WHERE learner_id=?", (ref,))
+        with pytest.raises(ValueError, match="classification"):
+            build_cohort_research_archive(db)
+        with pytest.raises(ValueError, match="classification"):
+            build_student_research_archive(db, learner_id=ref)
