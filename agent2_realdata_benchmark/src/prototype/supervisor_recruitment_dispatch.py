@@ -18,7 +18,7 @@ from scripts.supervisor_vps_admin import (
 from .supervisor_operational_intake import OperationalIntake
 from .supervisor_live_notifications import notice
 from .supervisor_recruitment import (
-    RecruitmentLedger,RecruitmentError,ADMIN_EMAILS,utc
+    RecruitmentLedger,RecruitmentError,ADMIN_EMAILS,utc,AUTOMATIC_INVITATION_ACTOR
 )
 
 
@@ -26,7 +26,7 @@ class InvitationDispatcher:
     def __init__(self, *, intake: OperationalIntake,
                  ledger: RecruitmentLedger, sender,
                  hostname: str, live_verified: bool = False,
-                 allow_test_examples: bool = False, demo_scope=None,):
+                 allow_test_examples: bool = False, demo_scope=None, automatic_window=None,):
         from .supervisor_dec09_demo_runtime import enable_demo as _enable_dec09_demo
         self._dec09_demo_enabled = _enable_dec09_demo(demo_scope, store=intake.store, ledger=ledger, sender=sender, host=hostname, live=live_verified)
         if self._dec09_demo_enabled and sender is None:
@@ -54,15 +54,43 @@ class InvitationDispatcher:
         self.sender=sender
         self.hostname=hostname
         self.allow_test_examples=allow_test_examples
+        if automatic_window is not None:
+            from .supervisor_live_scope import GeneralLiveScope
+            if (not callable(automatic_window) or live_verified is not True or
+                type(ledger.live_scope) is not GeneralLiveScope or
+                type(intake.store.live_scope) is not GeneralLiveScope or
+                hostname!="study.selfhealing-edu.fr" or not hasattr(sender,"routes")):
+                raise RecruitmentError("automatic dispatch restricted to verified combined GENERAL LIVE")
+        self.automatic_window=automatic_window
         self.root=ledger.file.parent
         if self.root != intake.store.folder:
             raise RecruitmentError("private candidate and contact databases must share state root")
         if self.root.stat().st_mode & 0o077:
             raise RecruitmentError("state directory must be owner-only")
 
+    def dispatch_automatic(self, *, at: datetime, limit=8):
+        if self.automatic_window is None:
+            raise RecruitmentError("automatic dispatch not configured")
+        totals=dict(accepted=0,uncertain=0,unavailable=0)
+        for cid in self.ledger.pending_automatic_invitations(limit=limit):
+            if not self.automatic_window():
+                break
+            try:
+                result=self.dispatch(actor=AUTOMATIC_INVITATION_ACTOR,at=at,ids=[cid])
+                for key in ("accepted","uncertain"):
+                    totals[key]+=result[key]
+            except (ValueError,OSError):
+                totals["unavailable"]+=1
+        return totals
+
     def dispatch(self, *, actor: str, at: datetime,
                  ids: list[int] | None = None, all_approved: bool = False):
-        if actor not in ADMIN_EMAILS:
+        automatic=actor==AUTOMATIC_INVITATION_ACTOR
+        if automatic:
+            if (self.automatic_window is None or all_approved or not self.automatic_window() or
+                not isinstance(ids,list) or len(ids)!=1 or ids[0] not in self.ledger.pending_automatic_invitations(limit=25)):
+                raise RecruitmentError("automatic invitation is not pending or recruitment closed")
+        elif actor not in ADMIN_EMAILS:
             raise RecruitmentError("only approved researchers may issue links")
         candidates=self.ledger.selected_for_invitation(
             ids=ids,all_approved=all_approved)
@@ -126,8 +154,13 @@ class InvitationDispatcher:
             try:
                 # A mailbox choice is authorized by a separately signed
                 # sender policy, never by the caller's researcher role.
-                provider=(self.sender.for_actor(actor)
-                          if hasattr(self.sender,"for_actor") else self.sender)
+                if automatic:
+                    if not self.automatic_window():
+                        raise RecruitmentError("recruitment closed before delivery")
+                    provider=self.sender.routes[self.sender.default]
+                else:
+                    provider=(self.sender.for_actor(actor)
+                              if hasattr(self.sender,"for_actor") else self.sender)
                 if hasattr(provider,"journal"):
                     provider.send(to=email,subject=subject,body=body,
                                   delivery_key=f"study-invite:{cid}")
