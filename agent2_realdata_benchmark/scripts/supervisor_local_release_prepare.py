@@ -96,8 +96,9 @@ def main():
         raise SystemExit("production windows must remain closed during preparation")
     for unit in UNITS:
         name="ijcai-supervisor-live-"+unit
-        status=subprocess.check_output(["systemctl","show",name,"-p","LoadState","-p","ActiveState","--value"],text=True).splitlines()
-        if status != ["loaded","inactive"]:
+        status=dict(line.split("=",1) for line in subprocess.check_output(
+            ["systemctl","show",name,"-p","LoadState","-p","ActiveState"],text=True).splitlines() if "=" in line)
+        if status != {"LoadState":"loaded","ActiveState":"inactive"}:
             raise SystemExit("all GENERAL LIVE units must be loaded and inactive")
     commit=subprocess.check_output(["git","rev-parse","HEAD"],cwd=ROOT,text=True).strip()
     if subprocess.check_output(["git","status","--porcelain"],cwd=ROOT,text=True).strip():
