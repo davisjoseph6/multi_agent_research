@@ -29,6 +29,31 @@ def test_operator_cannot_extend_calendar():
     assert effective_windows(datetime(2026,12,14,tzinfo=timezone.utc),state_loader=opened)==(False,True)
     assert effective_windows(datetime(2026,12,24,tzinfo=timezone.utc),state_loader=opened)==(False,False)
 
+def test_manual_only_calendar_is_explicit_and_independent():
+    future=datetime(2027,1,1,tzinfo=timezone.utc)
+    state=dict(recruitment_open=True,collection_open=True,calendar_mode="manual-only")
+    loader=lambda:state.copy()
+    assert effective_windows(future,state_loader=loader)==(False,False)
+    assert effective_windows(future,state_loader=loader,calendar_mode="manual-only")== (True,True)
+    app=Flask(__name__)
+    for i,p in enumerate(PATHS):
+        app.add_url_rule(p,str(i),lambda:("ok",200),methods=["POST"])
+    attach(app,clock=lambda:future,manual=True,state_loader=loader,calendar_mode="manual-only")
+    c=app.test_client()
+    assert all(c.post(p).status_code==200 for p in PATHS)
+    state["recruitment_open"]=False
+    assert effective_windows(future,state_loader=loader,calendar_mode="manual-only")== (False,True)
+    for i,p in enumerate(PATHS):
+        assert c.post(p).status_code==(409 if i in (0,5,6) else 200)
+    state["collection_open"]=False
+    for i,p in enumerate(PATHS):
+        assert c.post(p).status_code==(200 if i in (3,4) else 409)
+    state["recruitment_open"]=True
+    assert effective_windows(future,state_loader=loader,calendar_mode="manual-only")== (False,False)
+    state.update(recruitment_open=True,collection_open=True,calendar_mode="scheduled")
+    assert effective_windows(future,state_loader=loader,calendar_mode="manual-only")== (False,False)
+
+
 def test_state_file_permissions(tmp_path):
     p=tmp_path/"state.json"
     p.write_text(json.dumps(dict(recruitment_open=True,collection_open=True)))
