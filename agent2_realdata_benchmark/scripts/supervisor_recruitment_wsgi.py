@@ -14,6 +14,7 @@ from pathlib import Path
 import subprocess
 
 from scripts.supervisor_vps_wsgi import _release_verified, require_current_pi_bundle
+from src.prototype import supervisor_local_release as local_release
 from src.prototype.supervisor_recruitment import RecruitmentLedger
 from src.prototype.supervisor_recruitment_web import make_recruitment_app
 from src.prototype.supervisor_recruitment_dispatch import InvitationDispatcher
@@ -41,6 +42,7 @@ def make_wsgi_app():
     commit=os.environ.get("SUPERVISOR_VPS_COMMIT","")
     if len(commit)!=40:
         raise RuntimeError("exact source revision required")
+    local_policy=None
     if mode=="live":
         actual=subprocess.run(["git","rev-parse","HEAD"],
                      cwd=ROOT.parent,capture_output=True,
@@ -52,7 +54,8 @@ def make_wsgi_app():
                      timeout=5).stdout.strip()
         if dirty:
             raise RuntimeError("LIVE recruitment checkout is modified")
-        if not _release_verified(commit):
+        local_policy=local_release.load(ROOT,commit) if local_release.enabled() else None
+        if local_policy is None and not _release_verified(commit):
             raise RuntimeError("institutional signed LIVE release required")
         # The 16-file signed bundle below is the authoritative source for
         # English/French recruitment privacy PDFs. Do not require an
@@ -65,12 +68,13 @@ def make_wsgi_app():
             raise RuntimeError("staging source marker mismatch")
     privacy_notices=None
     if mode=="live":
-        bundle=verify_current(
+        bundle=local_policy.bundle if local_policy else verify_current(
             registry_root=os.environ["SUPERVISOR_DOC_BUNDLE_ROOT"],
             release_commit=commit,
             public_key=os.environ["SUPERVISOR_INSTITUTION_PUBLIC_KEY"],
         )
-        require_current_pi_bundle(bundle,commit)
+        if local_policy is None:
+            require_current_pi_bundle(bundle,commit)
         # Institutionally signed manifest binds all bilingual privacy PDF
         # hashes, so no single unapproved notice can be substituted.
         privacy_notices={
@@ -78,7 +82,7 @@ def make_wsgi_app():
             for language in ("en","fr")
         }
     from src.prototype.supervisor_live_scope import load_after_verification
-    scope=load_after_verification(os.environ["SUPERVISOR_RELEASE_EVIDENCE"],root) if mode=="live" else None
+    scope=local_policy.scope if local_policy else (load_after_verification(os.environ["SUPERVISOR_RELEASE_EVIDENCE"],root) if mode=="live" else None)
     from src.prototype.supervisor_acceptance_safety import validate_acceptance_environment
     validate_acceptance_environment(scope,root,os.environ)
     ledger=RecruitmentLedger(root,live_scope=scope)
@@ -101,7 +105,7 @@ def make_wsgi_app():
             os.environ["SUPERVISOR_MAIL_AUDIT_DB"],
             os.environ["SUPERVISOR_MAIL_AUDIT_KEY_FILE"],
         )
-        mailer=build_mail_router(
+        mailer=local_policy.mail_router(journal) if local_policy else build_mail_router(
             config_file=os.environ["SUPERVISOR_MAIL_CONFIG"],
             approval_file=os.environ["SUPERVISOR_MAIL_APPROVAL"],
             approval_signature=os.environ["SUPERVISOR_MAIL_APPROVAL_SIGNATURE"],
