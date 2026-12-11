@@ -67,7 +67,9 @@
     headers:{"Content-Type":"application/json","X-Study-Request":"1"},
     body:JSON.stringify(payload)});
    if(!response.ok)throw Error("invalid");
-   $("apply").hidden=true;$("status").textContent=copy[lang].received;
+   const result=await response.json();
+   $("apply").hidden=true;
+   $("status").textContent=result.invitation_queued===true?(lang==="fr"?"Merci ! Votre demande est enregistrée. Consultez votre boîte de réception et vos courriers indésirables pour votre invitation privée.":"Thank you! Your request is recorded. Check your inbox and spam folder for your private invitation."):copy[lang].received;
   }catch(_){$("status").textContent=copy[lang].error;submit.disabled=false}
  });
  redraw();
