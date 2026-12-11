@@ -43,6 +43,7 @@ def make_recruitment_app(
     live_verified: bool = False,
     privacy_notices: dict[str,Path] | None = None,
     intake_rate_secret: bytes | None = None,
+    automatic_invitations: bool = False,
 demo_scope=None,) -> Flask:
     """Create application without enabling delivery or human participation."""
     from .supervisor_dec09_demo_runtime import enable_demo as _enable_dec09_demo
@@ -87,6 +88,10 @@ demo_scope=None,) -> Flask:
             proxy=proxy_mode, public=public_intake_enabled)
     if dispatcher is not None and not isinstance(dispatcher,InvitationDispatcher):
         raise TypeError("verified invitation dispatcher required")
+    if type(automatic_invitations) is not bool or (automatic_invitations and (
+            not public_intake_enabled or not live_verified or dispatcher is None or
+            dispatcher.automatic_window is None)):
+        raise ValueError("verified automatic invitation configuration required")
     notice_digests={
         language:sha256(Path(path).read_bytes()).hexdigest()
         for language,path in (privacy_notices or {}).items()
@@ -443,8 +448,10 @@ demo_scope=None,) -> Flask:
             last_name=data["last_name"],questionnaire=data["questionnaire"],
             language=data["language"],privacy_accepted=data["privacy_accepted"],
             privacy_sha256=notice_digests[data["language"]],
-            at=now(),
+            at=now(), automatic=automatic_invitations,
         )
+        if automatic_invitations:
+            return jsonify(received=True,no_enrollment=True,invitation_queued=True),202
         return jsonify(received=True,no_enrollment=True),202
 
     return app
