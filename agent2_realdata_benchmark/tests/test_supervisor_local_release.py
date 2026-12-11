@@ -128,6 +128,23 @@ def test_combined_local_release_uses_same_scope_for_intake_and_mail(fixture, mon
         local.load(root,commit,env=env)
 
 
+def test_manual_only_requires_existing_calendar_scope_evidence(fixture):
+    root,commit,env,data,blobs=fixture
+    assert local.load(root,commit,env=env).calendar_mode=="scheduled"
+    data["calendar_mode"]="manual-only"
+    with pytest.raises(ValueError):
+        local.load(root,commit,env=env)
+    # Fictional scope evidence is only a test of binding, never real approval.
+    path=str(local.CONFIG/"calendar.fictional")
+    raw=b"fictional revised schedule fixture only"
+    blobs[path]=raw
+    data["evidence"]["calendar_authorization"]={"path":path,"sha256":sha256(raw).hexdigest()}
+    assert local.load(root,commit,env=env).calendar_mode=="manual-only"
+    blobs[path]=b"changed"
+    with pytest.raises(ValueError,match="changed"):
+        local.load(root,commit,env=env)
+
+
 def test_local_release_rejects_changed_original(fixture):
     root,commit,env,data,blobs=fixture
     blobs[data["evidence"]["ethics_approval"]["path"]]=b"changed"
