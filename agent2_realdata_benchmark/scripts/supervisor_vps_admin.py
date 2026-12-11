@@ -17,6 +17,7 @@ import subprocess
 from urllib.parse import parse_qs, urlsplit
 
 from scripts.supervisor_vps_wsgi import BANK, _release_verified
+from src.prototype import supervisor_local_release as local_release
 from src.prototype.supervisor_content import SupervisorBank
 from src.prototype.supervisor_operational_intake import OperationalIntake
 from src.prototype.supervisor_synthetic_store import SupervisorSyntheticStore
@@ -34,6 +35,7 @@ def load():
     ).split("|") if v.strip())
     if not programs:
         raise ValueError("one approved academic program required")
+    local_policy=None
     if mode=="live":
         from scripts.supervisor_vps_wsgi import ROOT
         commit=os.environ["SUPERVISOR_VPS_COMMIT"]
@@ -41,15 +43,16 @@ def load():
         dirty=subprocess.check_output(["git","status","--porcelain"],cwd=ROOT.parent,text=True,timeout=10).strip()
         if actual!=commit or dirty:
             raise ValueError("LIVE administrative checkout must match exact clean release")
-        if not _release_verified(os.environ["SUPERVISOR_VPS_COMMIT"]):
+        local_policy=local_release.load(ROOT,commit) if local_release.enabled() else None
+        if local_policy is None and not _release_verified(os.environ["SUPERVISOR_VPS_COMMIT"]):
             raise ValueError("institutional release is not approved")
     from src.prototype.supervisor_live_scope import load_after_verification
-    scope=load_after_verification(os.environ["SUPERVISOR_RELEASE_EVIDENCE"],root) if mode=="live" else None
+    scope=local_policy.scope if local_policy else (load_after_verification(os.environ["SUPERVISOR_RELEASE_EVIDENCE"],root) if mode=="live" else None)
     from src.prototype.supervisor_acceptance_safety import validate_acceptance_environment
     validate_acceptance_environment(scope,root,os.environ)
     store=SupervisorSyntheticStore(root,bank=SupervisorBank(BANK),operational=True,
         live_block_randomization=(mode=="live"),live_scope=scope)
-    return OperationalIntake(store,programs=programs),mode
+    return OperationalIntake(store,programs=programs,document_bundle=local_policy.bundle if local_policy else None),mode
 
 
 def write_private(path: Path, value: str):
