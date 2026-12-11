@@ -22,6 +22,7 @@ from zipfile import ZipFile, ZIP_DEFLATED
 from .supervisor_recruitment_metrics import mastery_series, inter_answer_times
 from .supervisor_trace_engine import CONCEPT_IDS
 from .supervisor_recovery_metrics import recovery_metrics
+from .supervisor_dec10_research_classification import TABLE, classification
 
 
 _EVENT_COLUMNS = (
@@ -85,6 +86,36 @@ def _elapsed(first, second):
                   datetime.fromisoformat(first)).total_seconds(), 6)
 
 
+def require_student_research_record(db: sqlite3.Connection, learner_id: str) -> None:
+    """Reject classified non-research records before reading measurements."""
+    labels = classification(db, learner_id)
+    if labels is not None and labels["include_in_primary_analysis"] is not True:
+        raise ValueError("non-research participant excluded from student research")
+
+
+def student_research_ids(db: sqlite3.Connection, *, limit: int = 1001) -> list[str]:
+    """Legacy databases retain their original semantics; classified ones fail closed."""
+    if type(limit) is not int or not 1 <= limit <= 1001:
+        raise ValueError("invalid research participant limit")
+    classified = db.execute(
+        "SELECT 1 FROM main.sqlite_master WHERE type='table' AND name=?", (TABLE,),
+    ).fetchone()
+    if classified is None:
+        return [r[0] for r in db.execute(
+            "SELECT learner_id FROM participants ORDER BY learner_id LIMIT ?", (limit,),
+        )]
+    invalid = db.execute(
+        f"SELECT 1 FROM participants p LEFT JOIN {TABLE} c USING(learner_id) "
+        "WHERE c.institutional_exception IS NULL OR c.institutional_exception NOT IN (0,1) LIMIT 1"
+    ).fetchone()
+    if invalid is not None:
+        raise ValueError("missing or invalid research classification")
+    return [r[0] for r in db.execute(
+        f"SELECT p.learner_id FROM participants p JOIN {TABLE} c USING(learner_id) "
+        "WHERE c.institutional_exception=0 ORDER BY p.learner_id LIMIT ?", (limit,),
+    )]
+
+
 def build_student_research_archive(db: sqlite3.Connection, *, learner_id: str) -> bytes:
     """Build non-identifying, seven-file CSV+JSON ZIP from a read-only DB.
 
@@ -94,6 +125,7 @@ def build_student_research_archive(db: sqlite3.Connection, *, learner_id: str) -
     """
     if type(learner_id) is not str or re.fullmatch(r"STUDY_P[0-9]{3,}", learner_id) is None:
         raise ValueError("invalid pseudonymous study participant ID")
+    require_student_research_record(db, learner_id)
     db.row_factory = sqlite3.Row
     person = db.execute(
         "SELECT learner_id,grp,status,registered_at,consent_version,"
@@ -270,10 +302,7 @@ def build_cohort_research_archive(db: sqlite3.Connection, *,
             or not 1024 <= max_archive_bytes <= 256 * 1024 * 1024):
         raise ValueError("invalid research export resource limits")
     db.row_factory=sqlite3.Row
-    student_ids=[row["learner_id"] for row in db.execute(
-        "SELECT learner_id FROM participants ORDER BY learner_id LIMIT ?",
-        (max_students+1,),
-    ).fetchall()]
+    student_ids=student_research_ids(db, limit=max_students+1)
     if len(student_ids)>max_students:
         raise ValueError("cohort exceeds configured authorized bulk-export size")
     output=BytesIO()
