@@ -100,6 +100,7 @@ class LocalDocumentBundle:
 class StudentMailRoute(MailRoute):
     """Enforce school eligibility before reserving a delivery or contacting Graph."""
     def send(self, *, to, subject, body, delivery_key=None):
+        self.release_guard()
         if Scope().category(to) != "school":
             raise ValueError("recipient outside student-only release")
         return super().send(to=to, subject=subject, body=body, delivery_key=delivery_key)
@@ -114,6 +115,10 @@ class LocalRelease:
     actors: frozenset
     grace_hours: int
 
+    def require_current(self):
+        if sha256(protected_bytes(RECORD)).hexdigest() != self.bundle.manifest_sha256:
+            raise ValueError("local release configuration revoked or changed")
+
     def mail_router(self, journal):
         item = self.route
         secret = protected_bytes(item["client_secret_file"]).decode("utf-8").strip()
@@ -123,6 +128,7 @@ class LocalRelease:
         )
         route = StudentMailRoute(sender=sender, provider="graph_application",
                           sender_email=item["email"], journal=journal, identifier=self.route_id)
+        route.release_guard = self.require_current
         return MailRouter({self.route_id: route}, self.route_id,
                           allowed_actors={self.route_id: self.actors})
 
@@ -213,3 +219,22 @@ def load(root, commit, *, env=None):
     digest = sha256(raw).hexdigest()
     return LocalRelease(LocalDocumentBundle(commit, "local-"+digest[:24], digest, docs),
                         Scope().bind_root(STATE), item, route_id, frozenset(actors), grace)
+
+
+def install_guard(app, release):
+    if release is None:
+        return app
+    from flask import request, jsonify
+    from .supervisor_dec10_live_calendar import READ_OR_RIGHTS
+
+    @app.before_request
+    def _local_release_guard():
+        # Preserve read-only privacy information and participant rights.
+        if request.method not in ("POST", "PUT", "PATCH", "DELETE") or request.path in READ_OR_RIGHTS:
+            return None
+        try:
+            release.require_current()
+        except (ValueError, OSError):
+            return jsonify(error="Production release configuration unavailable"), 503
+        return None
+    return app
