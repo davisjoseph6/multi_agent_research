@@ -13,7 +13,7 @@ from pathlib import Path
 import stat
 
 from .supervisor_live_content_review import source_hashes, COMMIT
-from .supervisor_live_scope import Scope, configure_general_live_scope
+from .supervisor_live_scope import Scope, GeneralLiveScope, configure_general_live_scope
 from .supervisor_mail_providers import (
     CONFIG_SCHEMA, GUID, ADMIN_EMAILS, MailRoute, MailRouter, GraphMailSender,
 )
@@ -115,6 +115,10 @@ class LocalRelease:
     actors: frozenset
     grace_hours: int
     calendar_mode: str = "scheduled"
+
+    @property
+    def supervisor_verification_enabled(self):
+        return type(self.scope) is GeneralLiveScope
 
     def require_current(self):
         if sha256(protected_bytes(RECORD)).hexdigest() != self.bundle.manifest_sha256:
