@@ -29,6 +29,7 @@ def fixture(monkeypatch, tmp_path):
     source = {"fictional.py":"b"*64}
     data = {"schema":local.SCHEMA, "commit":commit,
             "existing_approvals_verified_by_operator":True, "source_sha256":source,
+            "supervisor_verification":False,
             "evidence":evidence,"documents":docs,"programs":["Fictional programme"],
             "grace_hours":48,"mail_config":mail,
             "mail_actors":[next(iter(local.ADMIN_EMAILS))],
@@ -92,6 +93,37 @@ def test_local_release_rejects_mismatched_review(fixture,key,value):
 def test_local_release_rejects_unreviewed_environment(fixture,key,value):
     root,commit,env,data,blobs=fixture
     env[key]=value
+    with pytest.raises(ValueError):
+        local.load(root,commit,env=env)
+
+
+def test_combined_local_release_uses_same_scope_for_intake_and_mail(fixture, monkeypatch):
+    from src.prototype.supervisor_live_scope import SUPERVISOR
+    from src.prototype.supervisor_dec10_research_classification import is_nonresearch
+    root,commit,env,data,blobs=fixture
+    data["supervisor_verification"]=True
+    env["SUPERVISOR_GENERAL_LIVE_PI_EXCEPTION"]="1"
+    with pytest.raises(ValueError):
+        local.load(root,commit,env=env)
+    # Fictional fixture only: existing correspondence is a separate bound input.
+    data["evidence"]["supervisor_verification"]=dict(data["evidence"]["institutional_decision"])
+    grant=local.load(root,commit,env=env)
+    assert grant.scope.category(SUPERVISOR)=="school"
+    assert grant.scope.category("fictional@aivancity.education")=="school"
+    assert is_nonresearch(grant.scope,SUPERVISOR)
+    assert not is_nonresearch(grant.scope,"fictional@aivancity.education")
+    captured=[]
+    monkeypatch.setattr(local.GraphMailSender,"send",lambda self,**kw:captured.append(kw["to"]))
+    router=grant.mail_router(None)
+    router.send(to=SUPERVISOR,subject="fictional",body="fictional")
+    router.send(to="fictional@aivancity.education",subject="fictional",body="fictional")
+    for address in ("outside@example.invalid", "other@aivancity.ai"):
+        with pytest.raises(ValueError):
+            router.send(to=address,subject="fictional",body="fictional")
+    assert captured==[SUPERVISOR,"fictional@aivancity.education"]
+    data["supervisor_verification"]=False
+    with pytest.raises(ValueError):
+        router.send(to=SUPERVISOR,subject="fictional",body="fictional")
     with pytest.raises(ValueError):
         local.load(root,commit,env=env)
 
