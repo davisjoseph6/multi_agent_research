@@ -57,6 +57,7 @@ def report():
         ("locally_verified_document_bundle" if local_policy else "signed_document_bundle"):docs.bundle_id,
         ("locally_verified_document_count" if local_policy else "signed_document_count"):len(docs.documents),
         "approval_procedure":"existing_approvals_local" if local_policy else "signed",
+        "calendar_mode":local_policy.calendar_mode if local_policy else "scheduled",
         "supervisor_verification_enabled":bool(local_policy and
             os.environ.get("SUPERVISOR_GENERAL_LIVE_PI_EXCEPTION")=="1"),
         "mail_routes_authorized":len(route["routes"]),
