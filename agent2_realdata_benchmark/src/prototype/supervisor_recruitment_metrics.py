@@ -26,10 +26,17 @@ def inter_answer_times(db: sqlite3.Connection, *, learner_id: str | None = None)
         "AND (? IS NULL OR learner_id=?) "
         "ORDER BY learner_id,event_id"
     )
+    from .supervisor_dec10_research_classification import classification
     previous={}
     result=[]
+    allowed={}
     for row in db.execute(query,(learner_id,learner_id)):
         key=row["learner_id"]
+        if key not in allowed:
+            labels=classification(db,key)
+            allowed[key]=labels is None or labels["include_in_primary_analysis"] is True
+        if not allowed[key]:
+            continue
         answered=datetime.fromisoformat(row["answered_at"])
         earlier=previous.get(key)
         delta=None if earlier is None else max(0.0,(answered-earlier).total_seconds())
@@ -49,6 +56,10 @@ def inter_answer_times(db: sqlite3.Connection, *, learner_id: str | None = None)
 
 
 def mastery_series(db: sqlite3.Connection, learner_id: str):
+    from .supervisor_dec10_research_classification import classification
+    labels=classification(db,learner_id)
+    if labels is not None and labels["include_in_primary_analysis"] is not True:
+        raise ValueError("non-research participant excluded from mastery research")
     row=db.execute(
         "SELECT p.learner_id,p.grp,p.status,l.step,l.session_no "
         "FROM participants p JOIN learner_state l USING(learner_id) "
