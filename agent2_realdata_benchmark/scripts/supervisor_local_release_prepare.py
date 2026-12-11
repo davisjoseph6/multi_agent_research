@@ -80,6 +80,10 @@ def main():
     parser.add_argument("--supervisor-verification",type=Path,
                         help="Existing correspondence covering the same-production non-research verification")
     parser.add_argument("--ethics-approval",type=Path)
+    parser.add_argument("--manual-only",action="store_true",
+                        help="Use manual closing only where the existing approved research schedule permits this")
+    parser.add_argument("--calendar-evidence",type=Path,
+                        help="Existing decision covering the revised research schedule, not merely permission to edit software")
     parser.add_argument("--mailbox-authorization",type=Path)
     parser.add_argument("--document",action="append",default=[],metavar="KEY=ABSOLUTE_PATH")
     parser.add_argument("--program",action="append")
@@ -115,6 +119,12 @@ def main():
         "ethics_approval":args.ethics_approval or Path(ask("Original ethics approval evidence (existing)")),
         "mailbox_authorization":args.mailbox_authorization or Path(ask("Existing IT/owner mailbox scope evidence")),
     }
+    if args.manual_only:
+        if args.calendar_evidence is None:
+            parser.error("--manual-only requires the existing decision covering the research schedule")
+        paths["calendar_authorization"]=args.calendar_evidence
+    elif args.calendar_evidence is not None:
+        parser.error("--calendar-evidence requires --manual-only")
     evidence={key:original(path) for key,path in paths.items()}
     overrides={}
     for item in args.document:
@@ -141,7 +151,10 @@ def main():
         raise ValueError("mailbox operator is not an existing approved application administrator")
     print("Confirm ONLY if you are authorized to verify these originals, the exact executable content,")
     print("student-only research plus one non-research supervisor verification using the same workflow,")
-    print("total lifetime cap 250, deadlines, programme list, reminder grace,")
+    print("total lifetime cap 250, programme list, reminder grace,")
+    print("Calendar:", "MANUAL-ONLY (verify authority for no automatic end date)" if args.manual_only else "original scheduled deadlines plus manual early closure")
+    if args.manual_only:
+        print("Verify that participant notices, consent, ethics scope and contact retention permit the revised schedule.")
     print("mailbox-owner permission and scoped Graph application, and removal of direct contacts at collection end.")
     print("This records your local verification of existing approvals. It does not create institutional approval.")
     if input("Type VERIFIED EXISTING APPROVALS to prepare configuration: ").strip()!="VERIFIED EXISTING APPROVALS":
@@ -178,6 +191,7 @@ def main():
             "schema":local.SCHEMA,"commit":commit,
             "existing_approvals_verified_by_operator":True,
             "supervisor_verification":True,
+            "calendar_mode":"manual-only" if args.manual_only else "scheduled",
             "source_sha256":source_hashes(ROOT),"evidence":evidence_bindings,
             "documents":doc_bindings,"programs":programs,"grace_hours":grace,
             "mail_config":bound(mail),"mail_actors":actors,
