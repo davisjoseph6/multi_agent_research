@@ -19,12 +19,18 @@ from src.prototype.supervisor_live_content_review import verify_live_content_app
 from src.prototype.supervisor_synthetic_store import SupervisorSyntheticStore
 from src.prototype.supervisor_release_documents import verify_current
 from src.prototype.supervisor_vps_web import make_supervisor_vps_app
+from src.prototype import supervisor_local_release as local_release
 
 ROOT=Path(__file__).resolve().parents[1]
 BANK=ROOT/"data"/"supervisor_20261111"
 
 
 def _release_verified(commit: str, *, document_version: Path | None = None) -> bool:
+    if local_release.enabled():
+        if document_version is not None:
+            raise RuntimeError("local release cannot activate a signed document version")
+        local_release.load(ROOT,commit)
+        return True
     index=os.environ.get("SUPERVISOR_RELEASE_EVIDENCE")
     public_key=os.environ.get("SUPERVISOR_INSTITUTION_PUBLIC_KEY")
     signature=os.environ.get("SUPERVISOR_INSTITUTION_SIGNATURE")
@@ -120,18 +126,19 @@ def make_wsgi_app():
     ).split("|") if v.strip())
     if not programs:
         raise RuntimeError("at least one institutionally chosen program required")
-    release_ok=_release_verified(commit) if mode=="live" else False
-    document_bundle=(
+    local_policy=local_release.load(ROOT,commit) if mode=="live" and local_release.enabled() else None
+    release_ok=(local_policy is not None or _release_verified(commit)) if mode=="live" else False
+    document_bundle=local_policy.bundle if local_policy else (
         verify_current(
             registry_root=os.environ["SUPERVISOR_DOC_BUNDLE_ROOT"],
             release_commit=commit,
             public_key=os.environ["SUPERVISOR_INSTITUTION_PUBLIC_KEY"],
         ) if mode=="live" else None
     )
-    if document_bundle is not None:
+    if document_bundle is not None and local_policy is None:
         require_current_pi_bundle(document_bundle,commit)
     from src.prototype.supervisor_live_scope import load_after_verification
-    scope=load_after_verification(os.environ["SUPERVISOR_RELEASE_EVIDENCE"],root) if mode=="live" else None
+    scope=local_policy.scope if local_policy else (load_after_verification(os.environ["SUPERVISOR_RELEASE_EVIDENCE"],root) if mode=="live" else None)
     from src.prototype.supervisor_acceptance_safety import validate_acceptance_environment
     validate_acceptance_environment(scope,root,os.environ)
     store=SupervisorSyntheticStore(root,bank=SupervisorBank(BANK),operational=True,
