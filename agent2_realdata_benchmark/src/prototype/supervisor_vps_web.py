@@ -160,7 +160,7 @@ def make_supervisor_vps_app(intake: OperationalIntake, *,
             raise SyntheticStudyError("unsupported information language")
         # Consent information is invitation-dependent: never imply that a
         # personal-email invite is eligible for aivancity-only AI points.
-        eligible=intake.reward_eligible(credential(),at=now())
+        eligible=intake.information_is_school(credential(),at=now())
         filename=(f"info_sheet_{language}_v1.0.html" if eligible else
                   f"info_sheet_{language}_v1.1_nonreward.html")
         # Never rewrite the immutable prior v1.1 document for participants
