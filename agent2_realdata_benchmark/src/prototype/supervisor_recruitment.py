@@ -23,6 +23,7 @@ ADMIN_EMAILS = {
     "davis.joseph@aivancity.education": "researcher",
     "yaacoub@aivancity.ai": "supervisor",
 }
+AUTOMATIC_INVITATION_ACTOR = "system:verified-general-live-invitation"
 EMAIL_RE = re.compile(r"[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,63}\Z")
 PASSWORD_ITERATIONS = 480000
 SESSION_AGE = timedelta(hours=1)
@@ -120,6 +121,10 @@ class RecruitmentLedger:
                   invitation_status TEXT NOT NULL DEFAULT 'potential'
                     CHECK(invitation_status IN ('potential','prepared','accepted')),
                   UNIQUE(email)
+                );
+                CREATE TABLE IF NOT EXISTS automatic_invitation_queue(
+                  candidate_id INTEGER PRIMARY KEY REFERENCES candidates(candidate_id) ON DELETE CASCADE,
+                  queued_at TEXT NOT NULL
                 );
                 CREATE TABLE IF NOT EXISTS candidate_submissions(
                   submission_id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -253,7 +258,7 @@ class RecruitmentLedger:
     def apply(self, *, email: str, first_name: str | None = None,
               last_name: str | None = None, questionnaire: str,
               language: str, privacy_accepted: bool, at: datetime,
-              privacy_sha256: str = "UNAPPROVED") -> dict:
+              privacy_sha256: str = "UNAPPROVED", automatic: bool = False) -> dict:
         """Store interest, not enrollment or consent to the actual RCT.
 
         A duplicate request returns the same generic result without changing
@@ -278,16 +283,22 @@ class RecruitmentLedger:
                 r"[0-9a-f]{64}",privacy_sha256)
         ):
             raise RecruitmentError("invalid approved privacy notice digest")
+        if type(automatic) is not bool:
+            raise RecruitmentError("explicit automatic invitation option required")
+        if automatic:
+            from .supervisor_live_scope import GeneralLiveScope
+            if type(self.live_scope) is not GeneralLiveScope or questionnaire!="school" or privacy_sha256=="UNAPPROVED":
+                raise RecruitmentError("automatic invitations require verified school-only GENERAL LIVE")
         first,last = _name(first_name),_name(last_name)
         t=utc(at)
         with self._tx() as db:
-            db.execute(
+            created=db.execute(
                 "INSERT OR IGNORE INTO candidates"
                 "(email,first_name,last_name,questionnaire,language,"
                 "consent_timestamp,privacy_sha256,submitted_at) "
                 "VALUES(?,?,?,?,?,?,?,?)",
                 (address,first,last,questionnaire,language,t,privacy_sha256,t),
-            )
+            ).rowcount
             candidate=db.execute(
                 "SELECT candidate_id FROM candidates WHERE email=? COLLATE NOCASE",
                 (address,),
@@ -298,7 +309,34 @@ class RecruitmentLedger:
                 "VALUES(?,?,?,?)",
                 (candidate["candidate_id"],t,language,privacy_sha256),
             )
+            if automatic and created:
+                cid=candidate["candidate_id"]
+                db.execute("INSERT INTO automatic_invitation_queue VALUES(?,?)",(cid,t))
+                db.execute("UPDATE candidates SET approved_for_invitation=1 WHERE candidate_id=?",(cid,))
+                db.execute("INSERT INTO audit(at,actor,action,subject_id) VALUES(?,?,?,?)",
+                           (t,AUTOMATIC_INVITATION_ACTOR,"automatic_invitation_queued",cid))
         return dict(received=True,participant_enrolled=False)
+
+    def pending_automatic_invitations(self, *, limit=8):
+        if type(limit) is not int or not 1<=limit<=25:
+            raise RecruitmentError("bounded automatic dispatch required")
+        from .supervisor_live_scope import GeneralLiveScope
+        if type(self.live_scope) is not GeneralLiveScope:
+            raise RecruitmentError("automatic dispatch requires verified GENERAL LIVE scope")
+        with self._tx() as db:
+            return [r[0] for r in db.execute(
+                "SELECT q.candidate_id FROM automatic_invitation_queue q "
+                "JOIN candidates c USING(candidate_id) LEFT JOIN mail_dispatch m USING(candidate_id) "
+                "WHERE c.approved_for_invitation=1 AND c.invitation_status IN ('potential','prepared') "
+                "AND m.candidate_id IS NULL ORDER BY q.candidate_id LIMIT ?",(limit,))]
+
+    def _invitation_actor(self,db,actor,candidate_id):
+        if actor in ADMIN_EMAILS:
+            return
+        from .supervisor_live_scope import GeneralLiveScope
+        if (actor!=AUTOMATIC_INVITATION_ACTOR or type(self.live_scope) is not GeneralLiveScope or
+            not db.execute("SELECT 1 FROM automatic_invitation_queue WHERE candidate_id=?",(candidate_id,)).fetchone()):
+            raise RecruitmentError("authorized invitation actor required")
 
     def provision(self, *, email: str, temporary_password: str,
                   at: datetime) -> None:
@@ -454,9 +492,10 @@ class RecruitmentLedger:
         return [dict(row) for row in rows]
 
     def mark_prepared(self, *, candidate_id: int, actor: str, at: datetime):
-        if actor not in ADMIN_EMAILS or type(candidate_id) is not int:
+        if type(candidate_id) is not int:
             raise RecruitmentError("authorized actor and candidate ID required")
         with self._tx() as db:
+            self._invitation_actor(db,actor,candidate_id)
             row=db.execute(
                 "SELECT approved_for_invitation,invitation_status FROM candidates "
                 "WHERE candidate_id=?",(candidate_id,)
@@ -473,9 +512,8 @@ class RecruitmentLedger:
 
     def reserve_mail(self, *, candidate_id: int, actor: str, at: datetime):
         """One attempt per candidate, even after an unknown network outcome."""
-        if actor not in ADMIN_EMAILS:
-            raise RecruitmentError("authorized administrator required")
         with self._tx() as db:
+            self._invitation_actor(db,actor,candidate_id)
             row=db.execute(
                 "SELECT invitation_status,approved_for_invitation "
                 "FROM candidates WHERE candidate_id=?",(candidate_id,)
@@ -494,9 +532,10 @@ class RecruitmentLedger:
 
     def finish_mail(self, *, candidate_id: int, accepted: bool,
                     actor: str, at: datetime):
-        if actor not in ADMIN_EMAILS or type(accepted) is not bool:
+        if type(accepted) is not bool:
             raise RecruitmentError("authorized actor and accepted flag required")
         with self._tx() as db:
+            self._invitation_actor(db,actor,candidate_id)
             value=db.execute(
                 "UPDATE mail_dispatch SET state=?,accepted_at=? "
                 "WHERE candidate_id=? AND state='dispatching'",
