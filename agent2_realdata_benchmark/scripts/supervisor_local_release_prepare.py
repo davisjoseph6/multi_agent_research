@@ -77,6 +77,8 @@ def main():
     parser=ArgumentParser(description=__doc__)
     parser.add_argument("--pending",type=Path,default=PENDING)
     parser.add_argument("--decision",type=Path)
+    parser.add_argument("--supervisor-verification",type=Path,
+                        help="Existing correspondence covering the same-production non-research verification")
     parser.add_argument("--ethics-approval",type=Path)
     parser.add_argument("--mailbox-authorization",type=Path)
     parser.add_argument("--document",action="append",default=[],metavar="KEY=ABSOLUTE_PATH")
@@ -109,6 +111,7 @@ def main():
     print("Use only existing originals reviewed against the institutional mailbox and approved protocol.")
     paths={
         "institutional_decision":args.decision or Path(ask("Original institutional decision file (existing)")),
+        "supervisor_verification":args.supervisor_verification or Path(ask("Existing supervisor correspondence requesting the same production journey (not a new document)")),
         "ethics_approval":args.ethics_approval or Path(ask("Original ethics approval evidence (existing)")),
         "mailbox_authorization":args.mailbox_authorization or Path(ask("Existing IT/owner mailbox scope evidence")),
     }
@@ -137,7 +140,8 @@ def main():
     if any(a not in local.ADMIN_EMAILS for a in actors):
         raise ValueError("mailbox operator is not an existing approved application administrator")
     print("Confirm ONLY if you are authorized to verify these originals, the exact executable content,")
-    print("student-only scope and lifetime cap 250, deadlines, programme list, reminder grace,")
+    print("student-only research plus one non-research supervisor verification using the same workflow,")
+    print("total lifetime cap 250, deadlines, programme list, reminder grace,")
     print("mailbox-owner permission and scoped Graph application, and removal of direct contacts at collection end.")
     print("This records your local verification of existing approvals. It does not create institutional approval.")
     if input("Type VERIFIED EXISTING APPROVALS to prepare configuration: ").strip()!="VERIFIED EXISTING APPROVALS":
@@ -163,7 +167,7 @@ def main():
             local.ENV:str(local.RECORD),"SUPERVISOR_VPS_MODE":"live",
             "SUPERVISOR_VPS_ROOT":str(local.STATE),"SUPERVISOR_VPS_HOST":local.HOST,
             "SUPERVISOR_RECRUITMENT_HOST":local.HOST,"SUPERVISOR_VPS_COMMIT":commit,
-            "SUPERVISOR_GENERAL_LIVE_PI_EXCEPTION":"0","SUPERVISOR_PROGRAMS":"|".join(programs),
+            "SUPERVISOR_GENERAL_LIVE_PI_EXCEPTION":"1","SUPERVISOR_PROGRAMS":"|".join(programs),
             "SUPERVISOR_LIVE_GRACE_HOURS":str(grace),"SUPERVISOR_MAIL_TRANSPORT":"provider_router",
             "SUPERVISOR_MAIL_CONFIG":str(mail),
             "SUPERVISOR_MAIL_AUDIT_DB":str(local.STATE/"mail_audit.sqlite3"),
@@ -173,6 +177,7 @@ def main():
         record={
             "schema":local.SCHEMA,"commit":commit,
             "existing_approvals_verified_by_operator":True,
+            "supervisor_verification":True,
             "source_sha256":source_hashes(ROOT),"evidence":evidence_bindings,
             "documents":doc_bindings,"programs":programs,"grace_hours":grace,
             "mail_config":bound(mail),"mail_actors":actors,
