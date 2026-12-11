@@ -395,11 +395,13 @@ class OperationalIntake:
             if row["state"]!="consented":
                 raise SyntheticStudyError("consent required before screening")
             if not eligible:
-                # Approved exclusion record contains only time and score.
-                db.execute(
-                    "INSERT INTO screening_log(timestamp,score,eligible) "
-                    "VALUES(?,?,0)",(iso(at),score),
-                )
+                # Non-research verification must not contribute even anonymous screening data.
+                from .supervisor_dec10_research_classification import is_nonresearch
+                if not is_nonresearch(self.store.live_scope, row["email"]):
+                    db.execute(
+                        "INSERT INTO screening_log(timestamp,score,eligible) "
+                        "VALUES(?,?,0)",(iso(at),score),
+                    )
                 db.execute("DELETE FROM pii.invitations WHERE token_hash=?",
                            (self.digest(token),))
                 return dict(eligible=False,stage="excluded")
