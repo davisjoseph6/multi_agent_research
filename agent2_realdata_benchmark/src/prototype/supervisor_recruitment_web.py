@@ -20,7 +20,10 @@ from .supervisor_recruitment import (
     RecruitmentLedger, RecruitmentError, ADMIN_EMAILS,
 )
 from .supervisor_recruitment_metrics import inter_answer_times, mastery_series
-from .supervisor_research_export import (build_student_research_archive, build_cohort_research_archive)
+from .supervisor_research_export import (
+    build_student_research_archive, build_cohort_research_archive,
+    student_research_ids, require_student_research_record,
+)
 from io import BytesIO
 from .supervisor_inactivity_worker import reconcile_inactivity
 from .supervisor_recruitment_dispatch import InvitationDispatcher
@@ -309,7 +312,12 @@ demo_scope=None,) -> Flask:
         admin()
         learner=request.args.get("learner_id")
         with paired_db() as db:
-            results=inter_answer_times(db,learner_id=learner)
+            try:
+                if learner is not None:
+                    require_student_research_record(db,learner)
+                results=inter_answer_times(db,learner_id=learner)
+            except ValueError as exc:
+                raise RecruitmentError("research intervals unavailable") from exc
         return jsonify(intervals=results,contains_pii=False,
                        numerical_units=("milliseconds","seconds","hours","days"))
 
@@ -317,7 +325,11 @@ demo_scope=None,) -> Flask:
     def mastery(ref):
         admin()
         with paired_db() as db:
-            value=mastery_series(db,ref)
+            try:
+                require_student_research_record(db,ref)
+                value=mastery_series(db,ref)
+            except ValueError as exc:
+                raise RecruitmentError("research mastery unavailable") from exc
             contact=db.execute(
                 "SELECT email FROM pii.contacts WHERE learner_id=?", (ref,)
             ).fetchone()
@@ -337,7 +349,8 @@ demo_scope=None,) -> Flask:
         db=paired_db()
         try:
             try:
-                count=db.execute("SELECT COUNT(*) FROM participants").fetchone()[0]
+                db.execute("BEGIN")
+                count=len(student_research_ids(db,limit=251))
                 raw=build_cohort_research_archive(db)
             except ValueError as exc:
                 raise RecruitmentError("cohort exceeds authorized export limits") from exc
