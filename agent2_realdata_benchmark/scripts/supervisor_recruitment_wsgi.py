@@ -125,9 +125,12 @@ def make_wsgi_app():
             "SUPERVISOR_PROGRAMS",""
         ).split("|") if v.strip())
         intake=OperationalIntake(store,programs=programs,inactivity_days=7,document_bundle=bundle)
+        from src.prototype.supervisor_dec10_live_calendar import effective_windows
+        from datetime import datetime, timezone
+        automatic_window=(lambda: effective_windows(datetime.now(timezone.utc),calendar_mode=local_policy.calendar_mode)[0]) if local_policy and local_policy.supervisor_verification_enabled else None
         dispatcher=InvitationDispatcher(
             intake=intake,ledger=ledger,sender=mailer,
-            hostname=study_host,live_verified=True,
+            hostname=study_host,live_verified=True,automatic_window=automatic_window,
         )
     # The public application serves ONLY /interest/* via Caddy HTTPS.
     # The researcher control instance is a different systemd process bound
@@ -146,6 +149,7 @@ def make_wsgi_app():
         dispatcher=dispatcher,inactivity_sender=mailer,
         operational_store=store,live_verified=mode=="live",
         privacy_notices=None if control_only else privacy_notices,
+        automatic_invitations=bool(local_policy and local_policy.supervisor_verification_enabled and not control_only),
         intake_rate_secret=(
             os.environ["SUPERVISOR_INTAKE_RATE_SECRET"].encode("utf-8")
             if mode=="live" and not control_only else None
