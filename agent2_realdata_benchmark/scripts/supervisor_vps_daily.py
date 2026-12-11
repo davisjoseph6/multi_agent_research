@@ -54,11 +54,14 @@ def main():
     parser.add_argument("--send",action="store_true")
     parser.add_argument("--at",help="timezone-aware ISO time, TEST ONLY")
     parser.add_argument("--manual-ref",help="verified LIVE only: manually encourage one student after four days")
+    parser.add_argument("--invitations-only",action="store_true",help="Process bounded automatic invitation queue on verified combined production")
     args=parser.parse_args()
     intake,mode=load()
     local_policy=local_release.load(ROOT,os.environ["SUPERVISOR_VPS_COMMIT"]) if mode=="live" and local_release.enabled() else None
     if local_policy is not None and args.grace_hours!=local_policy.grace_hours:
         parser.error("worker grace period must match reviewed deployment record")
+    if args.invitations_only and (not args.send or args.manual_ref or not local_policy or not local_policy.supervisor_verification_enabled):
+        parser.error("automatic invitation worker requires verified combined LIVE and --send")
     guard=None
     scope=intake.store.live_scope
     if scope is not None and scope.acceptance_only:
@@ -111,6 +114,19 @@ def main():
         callback=None
         live_route=None
     ledger=RecruitmentLedger(intake.store.folder,live_scope=intake.store.live_scope)
+    if args.invitations_only:
+        from src.prototype.supervisor_dec10_live_calendar import effective_windows
+        from src.prototype.supervisor_recruitment_dispatch import InvitationDispatcher
+        def open_window():
+            local_policy.require_current()
+            return effective_windows(datetime.now(timezone.utc),calendar_mode=local_policy.calendar_mode)[0]
+        if not open_window():
+            print(json.dumps({"automatic_invitations":"recruitment closed"}))
+            return
+        dispatcher=InvitationDispatcher(intake=intake,ledger=ledger,sender=router,
+            hostname=os.environ["SUPERVISOR_VPS_HOST"],live_verified=True,automatic_window=open_window)
+        print(json.dumps({"automatic_invitations":dispatcher.dispatch_automatic(at=when)}))
+        return
     completion=dict(skipped="no send or targeted check")
     if live_route is not None and not args.manual_ref:
         completion=reconcile_completion(intake.store,ledger,host=os.environ["SUPERVISOR_VPS_HOST"],at=when,send=live_route.send)
