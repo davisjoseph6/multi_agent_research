@@ -97,6 +97,14 @@ class LocalDocumentBundle:
         return self.documents[key]["sha256"]
 
 
+class StudentMailRoute(MailRoute):
+    """Enforce school eligibility before reserving a delivery or contacting Graph."""
+    def send(self, *, to, subject, body, delivery_key=None):
+        if Scope().category(to) != "school":
+            raise ValueError("recipient outside student-only release")
+        return super().send(to=to, subject=subject, body=body, delivery_key=delivery_key)
+
+
 @dataclass(frozen=True)
 class LocalRelease:
     bundle: LocalDocumentBundle
@@ -113,7 +121,7 @@ class LocalRelease:
             tenant_id=item["tenant"], client_id=item["client_id"],
             client_secret=secret, sender_email=item["email"], live_release_verified=True,
         )
-        route = MailRoute(sender=sender, provider="graph_application",
+        route = StudentMailRoute(sender=sender, provider="graph_application",
                           sender_email=item["email"], journal=journal, identifier=self.route_id)
         return MailRouter({self.route_id: route}, self.route_id,
                           allowed_actors={self.route_id: self.actors})
@@ -139,9 +147,13 @@ def load(root, commit, *, env=None):
     data = _json(raw)
     expected = {"schema", "commit", "existing_approvals_verified_by_operator",
                 "source_sha256", "evidence", "documents", "programs",
-                "grace_hours", "mail_config", "mail_actors", "scope"}
+                "grace_hours", "mail_config", "mail_actors", "scope", "retention"}
     if (set(data) != expected or data["schema"] != SCHEMA or data["commit"] != commit
             or data["existing_approvals_verified_by_operator"] is not True
+            or type(data["scope"]) is not dict
+            or type(data["scope"].get("enrollment_limit")) is not int
+            or data["scope"].get("external") is not False
+            or data["scope"].get("acceptance_only") is not False
             or data["scope"] != {"enrollment_limit": 250, "external": False, "acceptance_only": False}):
         raise ValueError("existing approval review and exact student-only release required")
     if data["source_sha256"] != source_hashes(root):
@@ -156,6 +168,8 @@ def load(root, commit, *, env=None):
     if (type(grace) is not int or not 0 <= grace <= 72
             or env.get("SUPERVISOR_LIVE_GRACE_HOURS") != str(grace)):
         raise ValueError("approved missed-session grace configuration changed")
+    if data["retention"] != "remove-direct-contacts-at-collection-end":
+        raise ValueError("existing approved retention policy must be verified")
     if type(data["evidence"]) is not dict or set(data["evidence"]) != EVIDENCE:
         raise ValueError("existing institutional, ethics and mailbox evidence required")
     for entry in data["evidence"].values():
